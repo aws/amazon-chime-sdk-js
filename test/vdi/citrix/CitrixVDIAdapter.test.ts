@@ -53,6 +53,58 @@ describe('CitrixVDIAdapter', () => {
     ).to.be.instanceOf(FakePeerConnection);
   });
 
+  describe('elements', () => {
+    let adapter: CitrixVDIAdapter;
+
+    beforeEach(() => {
+      adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    });
+
+    describe('video elements', () => {
+      let element: HTMLVideoElement;
+
+      beforeEach(() => {
+        element = document.createElement('video');
+      });
+
+      it('maps an element with the window handle', () => {
+        adapter.bindVideoElement(element);
+        expect((ucsdk.mapVideoElement as sinon.SinonSpy).calledOnceWith(element, '0x1f')).to.be
+          .true;
+      });
+
+      it('disposes an element with the window handle', () => {
+        adapter.bindVideoElement(element);
+        adapter.unbindVideoElement(element);
+        expect((ucsdk.disposeVideoElement as sinon.SinonSpy).calledOnceWith(element, '0x1f')).to.be
+          .true;
+      });
+    });
+
+    describe('audio elements', () => {
+      let element: HTMLAudioElement;
+
+      beforeEach(() => {
+        element = new HTMLAudioElement();
+      });
+
+      it('maps an element', () => {
+        adapter.bindAudioElement(element);
+        expect((ucsdk.mapAudioElement as sinon.SinonSpy).calledOnceWith(element)).to.be.true;
+      });
+
+      it('disposes an element', () => {
+        adapter.bindAudioElement(element);
+        adapter.unbindAudioElement(element);
+        expect((ucsdk.disposeAudioElement as sinon.SinonSpy).calledOnceWith(element)).to.be.true;
+      });
+
+      it('uses the default sink ID', () => {
+        expect(adapter.getDefaultSinkId()).to.equal('default');
+      });
+    });
+  });
+
   describe('connect', () => {
     let bootstrap: CitrixBootstrap;
 
