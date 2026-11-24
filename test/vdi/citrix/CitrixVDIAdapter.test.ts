@@ -9,6 +9,7 @@ import NoOpLogger from '../../../src/logger/NoOpLogger';
 import CitrixBootstrap from '../../../src/vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from '../../../src/vdi/citrix/CitrixMediaDevices';
 import CitrixRTCPeerConnection from '../../../src/vdi/citrix/CitrixRTCPeerConnection';
+import CitrixStreamConstraints from '../../../src/vdi/citrix/CitrixStreamConstraints';
 import CitrixUCSDK from '../../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
 import CitrixVMEvent from '../../../src/vdi/citrix/CitrixVMEvent';
@@ -118,6 +119,34 @@ describe('CitrixVDIAdapter', () => {
     });
   });
 
+  describe('stream constraints', () => {
+    it('are null until the endpoint reports them', () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      expect(adapter.streamConstraints).to.be.null;
+    });
+
+    it('keep only the constraint fields', () => {
+      const adapter = new CitrixVDIAdapter({
+        ucsdk,
+        windowHandle: '0x1f',
+        logger: new NoOpLogger(),
+      });
+      adapter.setStreamConstraints({
+        event: 'vdiStreamConstraintsChanged',
+        maxParticipantResolutions: { 1: 720, more: 360 },
+        maxIncomingStreams: 4,
+        maxOutgoingResolution: 720,
+        maxSimulcastLayers: 0,
+      } as unknown as CitrixStreamConstraints);
+      expect(adapter.streamConstraints).to.deep.equal({
+        maxParticipantResolutions: { 1: 720, more: 360 },
+        maxIncomingStreams: 4,
+        maxOutgoingResolution: 720,
+        maxSimulcastLayers: 0,
+      });
+    });
+  });
+
   describe('elements', () => {
     let adapter: CitrixVDIAdapter;
 
@@ -207,6 +236,32 @@ describe('CitrixVDIAdapter', () => {
         )
       ).to.be.true;
       expect(adapter.windowHandle).to.equal('0x2a');
+    });
+
+    it('records the stream constraints sent before and after the endpoint connects', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      let callback: (event: CitrixVMEvent) => void;
+      (ucsdk.setVMEventCallback as sinon.SinonStub).callsFake(
+        (registered: (event: CitrixVMEvent) => void) => {
+          callback = registered;
+          setTimeout(() => {
+            callback({ event: 'vdiStreamConstraintsChanged', maxOutgoingResolution: 720 });
+            callback({ event: 'vdiClientConnected' });
+          }, 0);
+        }
+      );
+      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      expect(adapter.streamConstraints.maxOutgoingResolution).to.equal(720);
+
+      callback({ event: 'vdiStreamConstraintsChanged', maxOutgoingResolution: 360 });
+      expect(adapter.streamConstraints.maxOutgoingResolution).to.equal(360);
+    });
+
+    it('has no stream constraints when the endpoint sent none', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      expect(adapter.streamConstraints).to.be.null;
     });
 
     it('does not initialize a Bootstrap that is already initialized', async () => {
