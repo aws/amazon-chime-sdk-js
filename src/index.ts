@@ -59,6 +59,7 @@ import CheckVideoConnectivityFeedback from './meetingreadinesschecker/CheckVideo
 import CheckVideoInputFeedback from './meetingreadinesschecker/CheckVideoInputFeedback';
 import CitrixBootstrap from './vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from './vdi/citrix/CitrixMediaDevices';
+import CitrixStreamConstraints from './vdi/citrix/CitrixStreamConstraints';
 import CitrixUCSDK from './vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from './vdi/citrix/CitrixVDIAdapter';
 import CitrixVDIAdapterConnectOptions from './vdi/citrix/CitrixVDIAdapterConnectOptions';
@@ -448,6 +449,7 @@ export {
   CheckVideoInputFeedback,
   CitrixBootstrap,
   CitrixMediaDevices,
+  CitrixStreamConstraints,
   CitrixUCSDK,
   CitrixVDIAdapter,
   CitrixVDIAdapterConnectOptions,
