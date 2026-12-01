@@ -227,7 +227,9 @@ export default class DefaultAudioVideoController
         this.configuration.credentials.attendeeId
       ).hasModality(DefaultModality.MODALITY_CONTENT);
       const browserBehavior = new DefaultBrowserBehavior();
-      if (
+      if (configuration.vdiAdapter) {
+        this.videoSendCodecPreferences = configuration.vdiAdapter.videoSendCodecPreferences;
+      } else if (
         isContentShare &&
         (browserBehavior.hasChromiumWebRTC() || browserBehavior.hasFirefoxWebRTC())
       ) {

@@ -5005,6 +5005,35 @@ describe('DefaultAudioVideoController', () => {
       ]);
     });
 
+    it('uses the VDI adapter codec order when it has one', () => {
+      const preferences = [VideoCodecCapability.h264ConstrainedBaselineProfile()];
+      configuration.vdiAdapter = { name: 'Endpoint', videoSendCodecPreferences: preferences };
+      audioVideoController = new DefaultAudioVideoController(
+        configuration,
+        new NoOpDebugLogger(),
+        webSocketAdapter,
+        new NoOpDeviceController(),
+        reconnectController
+      );
+
+      // @ts-ignore
+      expect(audioVideoController.videoSendCodecPreferences).to.equal(preferences);
+    });
+
+    it('sets no default codec order with a VDI adapter that has none', () => {
+      configuration.vdiAdapter = { name: 'Endpoint' };
+      audioVideoController = new DefaultAudioVideoController(
+        configuration,
+        new NoOpDebugLogger(),
+        webSocketAdapter,
+        new NoOpDeviceController(),
+        reconnectController
+      );
+
+      // @ts-ignore
+      expect(audioVideoController.videoSendCodecPreferences).to.be.undefined;
+    });
+
     it('defaults content share in Chrome to AV1 first', () => {
       domMockBehavior.browserName = 'chrome';
       domMockBuilder = new DOMMockBuilder(domMockBehavior);
