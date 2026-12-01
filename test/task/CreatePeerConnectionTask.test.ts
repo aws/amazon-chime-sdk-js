@@ -17,6 +17,8 @@ import MeetingSessionTimingManager from '../../src/meetingsessiontiming/MeetingS
 import CreatePeerConnectionTask from '../../src/task/CreatePeerConnectionTask';
 import Task from '../../src/task/Task';
 import DefaultTransceiverController from '../../src/transceivercontroller/DefaultTransceiverController';
+import CitrixRTCPeerConnection from '../../src/vdi/citrix/CitrixRTCPeerConnection';
+import CitrixUCSDK from '../../src/vdi/citrix/CitrixUCSDK';
 import DefaultVideoStreamIdSet from '../../src/videostreamidset/DefaultVideoStreamIdSet';
 import DefaultVideoStreamIndex from '../../src/videostreamindex/DefaultVideoStreamIndex';
 import VideoTile from '../../src/videotile/VideoTile';
@@ -1092,14 +1094,18 @@ describe('CreatePeerConnectionTask', () => {
       // The task listens on the connection, so the redirected one must be a mock peer.
       class RedirectedPeerConnection extends RTCPeerConnection {}
       const ucsdk = makeUcsdk();
-      ucsdk.CitrixPeerConnection = RedirectedPeerConnection;
+      ucsdk.CitrixPeerConnection =
+        RedirectedPeerConnection as unknown as CitrixUCSDK['CitrixPeerConnection'];
       context.meetingSessionConfiguration = new MeetingSessionConfiguration();
       context.meetingSessionConfiguration.vdiAdapter = makeCitrixAdapter(ucsdk);
       const logSpy = sinon.spy(context.logger, 'info');
 
       await new CreatePeerConnectionTask(context).run();
 
-      expect(context.peer).to.be.instanceOf(RedirectedPeerConnection);
+      expect(context.peer).to.be.instanceOf(CitrixRTCPeerConnection);
+      expect((context.peer as CitrixRTCPeerConnection).inner).to.be.instanceOf(
+        RedirectedPeerConnection
+      );
       expect(logSpy.calledWith('creating new peer connection with CitrixVDIAdapter')).to.be.true;
       logSpy.restore();
     });
