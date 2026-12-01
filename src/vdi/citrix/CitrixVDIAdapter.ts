@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Logger from '../../logger/Logger';
+import VideoCodecCapability from '../../sdp/VideoCodecCapability';
 import VDIAdapter from '../VDIAdapter';
 import CitrixMediaDevices from './CitrixMediaDevices';
 import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
@@ -102,6 +103,10 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   // The UCSDK rejects the empty sink ID.
   getDefaultSinkId(): string {
     return 'default';
+  }
+
+  getVideoSendCodecPreferences(): VideoCodecCapability[] {
+    return [VideoCodecCapability.h264ConstrainedBaselineProfile()];
   }
 
   /**

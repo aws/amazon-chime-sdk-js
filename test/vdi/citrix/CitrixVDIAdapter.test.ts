@@ -6,6 +6,7 @@ import chaiAsPromised from 'chai-as-promised';
 import * as sinon from 'sinon';
 
 import NoOpLogger from '../../../src/logger/NoOpLogger';
+import VideoCodecCapability from '../../../src/sdp/VideoCodecCapability';
 import CitrixBootstrap from '../../../src/vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from '../../../src/vdi/citrix/CitrixMediaDevices';
 import CitrixRTCPeerConnection from '../../../src/vdi/citrix/CitrixRTCPeerConnection';
@@ -196,6 +197,13 @@ describe('CitrixVDIAdapter', () => {
         expect(adapter.getDefaultSinkId()).to.equal('default');
       });
     });
+  });
+
+  it('sends H.264 Constrained Baseline', () => {
+    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    expect(adapter.getVideoSendCodecPreferences()).to.deep.equal([
+      VideoCodecCapability.h264ConstrainedBaselineProfile(),
+    ]);
   });
 
   describe('connect', () => {

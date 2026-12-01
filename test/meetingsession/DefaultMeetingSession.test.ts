@@ -4,6 +4,7 @@
 import * as chai from 'chai';
 import * as sinon from 'sinon';
 
+import DefaultAudioVideoController from '../../src/audiovideocontroller/DefaultAudioVideoController';
 import NoOpAudioVideoController from '../../src/audiovideocontroller/NoOpAudioVideoController';
 import DefaultDeviceController from '../../src/devicecontroller/DefaultDeviceController';
 import NoOpDeviceController, {
@@ -16,6 +17,7 @@ import NoOpLogger from '../../src/logger/NoOpLogger';
 import DeviceControllerBasedMediaStreamBroker from '../../src/mediastreambroker/DeviceControllerBasedMediaStreamBroker';
 import DefaultMeetingSession from '../../src/meetingsession/DefaultMeetingSession';
 import MeetingSessionConfiguration from '../../src/meetingsession/MeetingSessionConfiguration';
+import VideoCodecCapability from '../../src/sdp/VideoCodecCapability';
 import VDIAdapter from '../../src/vdi/VDIAdapter';
 import DefaultSimulcastUplinkPolicy from '../../src/videouplinkbandwidthpolicy/DefaultSimulcastUplinkPolicy';
 import NScaleVideoUplinkBandwidthPolicy from '../../src/videouplinkbandwidthpolicy/NScaleVideoUplinkBandwidthPolicy';
@@ -129,6 +131,38 @@ describe('DefaultMeetingSession', () => {
           new DefaultDeviceController(new NoOpLogger(), { vdiAdapter: adapter })
         );
         expect(session['encodedTransformWorkerManager'].isEnabled()).to.be.false;
+      });
+
+      describe('video send codec preferences', () => {
+        let setPreferences: sinon.SinonSpy;
+
+        beforeEach(() => {
+          setPreferences = sinon.spy(
+            DefaultAudioVideoController.prototype,
+            'setVideoCodecSendPreferences'
+          );
+        });
+
+        afterEach(() => {
+          setPreferences.restore();
+        });
+
+        it('sets the adapter preferences', () => {
+          const adapter = makeCitrixAdapter();
+          createSession(
+            adapter,
+            new DefaultDeviceController(new NoOpLogger(), { vdiAdapter: adapter })
+          );
+          expect(setPreferences.calledOnce).to.be.true;
+          expect(setPreferences.firstCall.args[0]).to.deep.equal([
+            VideoCodecCapability.h264ConstrainedBaselineProfile(),
+          ]);
+        });
+
+        it('sets none for an adapter that has none', () => {
+          createSession({ name: 'Endpoint' }, new NoOpDeviceController());
+          expect(setPreferences.called).to.be.false;
+        });
       });
 
       it('does not check a device controller other than DefaultDeviceController', () => {
