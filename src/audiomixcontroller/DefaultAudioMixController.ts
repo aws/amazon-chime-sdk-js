@@ -28,6 +28,7 @@ export default class DefaultAudioMixController
     if (!element) {
       throw new Error(`Cannot bind audio element: ${element}`);
     }
+    this.vdiAdapter?.bindAudioElement?.(element);
     this.audioElement = element;
     this.audioElement.autoplay = true;
     return this.bindAudioMix();
@@ -98,9 +99,6 @@ export default class DefaultAudioMixController
     const previousStream = this.audioElement.srcObject as MediaStream;
 
     if (this.audioStream) {
-      if (previousStream !== this.audioStream) {
-        this.vdiAdapter?.bindAudioElement?.(this.audioElement, this.audioStream);
-      }
       this.audioElement.srcObject = this.audioStream;
     }
 

@@ -32,7 +32,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   }
 
   // The endpoint draws redirected video over the browser window and plays
-  // redirected audio itself, so the UCSDK maps the elements that show its streams.
+  // redirected audio itself, so the UCSDK maps the elements the application binds.
   // The UCSDK skips an element it already maps.
   bindVideoElement(element: HTMLVideoElement): void {
     this.ucsdk.mapVideoElement(element, this.windowHandle);

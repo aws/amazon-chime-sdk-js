@@ -19,24 +19,26 @@ export default interface VDIAdapter {
   readonly mediaDevices?: Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'>;
 
   /**
-   * Called just before a video element's `srcObject` is set to a stream, for a
-   * platform that renders the stream itself. The SDK calls it again for the same
-   * element when the stream changes, and for browser streams too.
+   * Called when the application binds a video element to a tile or starts the
+   * video preview on it, before the SDK sets its `srcObject`, for a platform that
+   * renders video itself. The SDK may call it again for an element it already bound.
    */
-  bindVideoElement?(element: HTMLVideoElement, stream: MediaStream): void;
+  bindVideoElement?(element: HTMLVideoElement): void;
 
   /**
    * Called after the SDK clears a video element's `srcObject` and stops using the
-   * element. The SDK may call it for an element it never bound.
+   * element. The SDK may call it for an element it never bound. Binding a tile to
+   * another element does not unbind the previous one, as in a browser, where that
+   * element keeps showing the stream.
    */
   unbindVideoElement?(element: HTMLVideoElement): void;
 
   /**
-   * Called just before an audio element's `srcObject` is set to a stream, for a
-   * platform that plays the stream itself. The SDK calls it again for the same
-   * element when the stream changes, and for browser streams too.
+   * Called when the application binds the meeting audio element, before the SDK
+   * sets its `srcObject`, for a platform that plays audio itself. The SDK may call
+   * it again for an element it already bound.
    */
-  bindAudioElement?(element: HTMLAudioElement, stream: MediaStream): void;
+  bindAudioElement?(element: HTMLAudioElement): void;
 
   /**
    * Called after the SDK clears an audio element's `srcObject` and stops using the

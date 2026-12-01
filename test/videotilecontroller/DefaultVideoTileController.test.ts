@@ -226,6 +226,23 @@ describe('DefaultVideoTileController', () => {
       expect(adapter.callsOf('unbindVideoElement')).to.deep.equal([]);
     });
 
+    it('unbinds the element of a tile the downlink policy paused when the tile is removed', () => {
+      const adapter = new MockVDIAdapter();
+      tileController.vdiAdapter = adapter;
+      tileController.keepLastFrameWhenPaused = false;
+      const videoElement = document.createElement('video');
+      const tileId = tileController.addVideoTile().id();
+      tileController.bindVideoElement(tileId, videoElement);
+      tileController
+        .getVideoTile(tileId)
+        .bindVideoStream('attendee', false, mockMediaStream, 1, 1, 1);
+      tileController.pauseVideoTile(tileId);
+      expect(videoElement.srcObject).to.equal(null);
+
+      tileController.removeVideoTile(tileId);
+      expect(adapter.callsOf('unbindVideoElement')).to.deep.equal([[videoElement, null, null]]);
+    });
+
     it('does not unbind when the tile has no element', () => {
       const adapter = new MockVDIAdapter();
       tileController.vdiAdapter = adapter;

@@ -437,17 +437,17 @@ describe('DefaultAudioMixController', () => {
   });
 
   describe('VDI adapter', () => {
-    it('binds the element before assigning the stream', async () => {
+    it('binds the element when the application binds it, before the stream', async () => {
       const adapter = new MockVDIAdapter();
       const controller = new DefaultAudioMixController(logger, adapter);
       await controller.bindAudioElement(element);
-      await controller.bindAudioStream(stream);
-
       const calls = adapter.callsOf('bindAudioElement');
       expect(calls.length).to.equal(1);
       expect(calls[0][0]).to.equal(element);
-      expect(calls[0][1]).to.equal(stream);
-      expect(calls[0][2]).to.not.equal(stream);
+      expect(calls[0][2]).to.not.be.ok;
+
+      await controller.bindAudioStream(stream);
+      expect(adapter.callsOf('bindAudioElement').length).to.equal(1);
       expect(element.srcObject).to.equal(stream);
     });
 
@@ -492,6 +492,37 @@ describe('DefaultAudioMixController', () => {
 
       controller.unbindAudioElement();
       expect((ucsdk.disposeAudioElement as sinon.SinonSpy).calledOnceWith(element)).to.be.true;
+    });
+
+    describe('binds an element the Citrix UCSDK disposed again before its stream', () => {
+      let ucsdk: ReturnType<typeof makeUcsdk>;
+      let first: DefaultAudioMixController;
+
+      beforeEach(async () => {
+        behavior.browserName = 'chrome';
+        domMockBuilder = new DOMMockBuilder(behavior);
+        ucsdk = makeUcsdk();
+        first = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+        await first.bindAudioElement(element);
+        await first.bindAudioStream(citrixStream());
+        first.unbindAudioElement();
+      });
+
+      it('without an output device', async () => {
+        const second = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+        await second.bindAudioElement(element);
+        const citrix = citrixStream();
+        await second.bindAudioStream(citrix);
+        expect(element.srcObject).to.equal(citrix);
+        expect((ucsdk.mapAudioElement as sinon.SinonSpy).calledTwice).to.be.true;
+      });
+
+      it('with an output device chosen first', async () => {
+        const second = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+        await second.bindAudioDevice(device);
+        await second.bindAudioElement(element);
+        expect(element.sinkId).to.equal('device-id');
+      });
     });
 
     it('only assigns srcObject without an adapter', async () => {

@@ -611,16 +611,18 @@ describe('DefaultVideoTile', () => {
       videoElement = videoElementFactory.create();
     });
 
-    it('binds the element before assigning the stream', () => {
+    it('binds the element when the application binds it, before the stream', () => {
       tile = new DefaultVideoTile(tileId, true, tileController, monitor);
       tile.bindVideoElement(videoElement);
-      tile.bindVideoStream('attendee', true, mockVideoStream, 1, 1, 1);
-
       const calls = adapter.callsOf('bindVideoElement');
       expect(calls.length).to.equal(1);
       expect(calls[0][0]).to.equal(videoElement);
-      expect(calls[0][1]).to.equal(mockVideoStream);
-      expect(calls[0][2]).to.not.equal(mockVideoStream);
+      expect(calls[0][2]).to.not.be.ok;
+
+      tile.bindVideoElement(videoElement);
+      tile.bindVideoStream('attendee', true, mockVideoStream, 1, 1, 1);
+      tile.bindVideoElement(null);
+      expect(adapter.callsOf('bindVideoElement').length).to.equal(1);
       expect(videoElement.srcObject).to.equal(mockVideoStream);
     });
 
@@ -642,6 +644,18 @@ describe('DefaultVideoTile', () => {
       tile = new DefaultVideoTile(tileId, true, tileController, monitor);
       tile.bindVideoElement(videoElement);
       tile.bindVideoStream('attendee', true, mockVideoStream, 1, 1, 1);
+      tile.destroy();
+
+      expect(adapter.callsOf('unbindVideoElement')).to.deep.equal([[videoElement, null, null]]);
+    });
+
+    it('unbinds the element of a tile paused without its last frame when the tile is destroyed', () => {
+      tileController.keepLastFrameWhenPaused = false;
+      tile = new DefaultVideoTile(tileId, false, tileController, monitor);
+      tile.bindVideoElement(videoElement);
+      tile.bindVideoStream('attendee', false, mockVideoStream, 1, 1, 1);
+      tile.pause();
+      expect(videoElement.srcObject).to.equal(null);
       tile.destroy();
 
       expect(adapter.callsOf('unbindVideoElement')).to.deep.equal([[videoElement, null, null]]);

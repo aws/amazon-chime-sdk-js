@@ -5,7 +5,6 @@ import DefaultBrowserBehavior from '../browserbehavior/DefaultBrowserBehavior';
 import DevicePixelRatioMonitor from '../devicepixelratiomonitor/DevicePixelRatioMonitor';
 import DevicePixelRatioObserver from '../devicepixelratioobserver/DevicePixelRatioObserver';
 import DefaultModality from '../modality/DefaultModality';
-import VDIAdapter from '../vdi/VDIAdapter';
 import VideoTileController from '../videotilecontroller/VideoTileController';
 import VideoElementResolutionMonitor from './VideoElementResolutionMonitor';
 import VideoTile from './VideoTile';
@@ -19,13 +18,11 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
    * @param videoStream The video stream input.
    * @param videoElement The video element input.
    * @param localTile Flag to indicate whether this is a local video.
-   * @param vdiAdapter Told about the element before the stream is assigned.
    */
   static connectVideoStreamToVideoElement(
     videoStream: MediaStream,
     videoElement: HTMLVideoElement,
-    localTile: boolean,
-    vdiAdapter?: VDIAdapter
+    localTile: boolean
   ): void {
     const transform =
       localTile && videoStream.getVideoTracks()[0].getSettings().facingMode !== 'environment'
@@ -62,7 +59,6 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
     }
 
     if (videoElement.srcObject !== videoStream) {
-      vdiAdapter?.bindVideoElement?.(videoElement, videoStream);
       videoElement.srcObject = videoStream;
 
       // In Safari, a hidden video element can show a black screen.
@@ -137,10 +133,8 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
   destroy(): void {
     this.devicePixelRatioMonitor.removeObserver(this);
     this.resolutionMonitor?.bindVideoElement(null);
-    if (
-      this.tileState.boundVideoElement &&
-      this.tileState.boundVideoElement.srcObject === this.tileState.boundVideoStream
-    ) {
+    const element = this.tileState.boundVideoElement;
+    if (element && (!element.srcObject || element.srcObject === this.tileState.boundVideoStream)) {
       DefaultVideoTile.disconnectVideoStreamFromVideoElement(
         this.tileState.boundVideoElement,
         false
@@ -221,6 +215,9 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
   bindVideoElement(videoElement: HTMLVideoElement | null): void {
     let tileUpdated = false;
     if (this.tileState.boundVideoElement !== videoElement) {
+      if (videoElement) {
+        this.tileController.vdiAdapter?.bindVideoElement?.(videoElement);
+      }
       this.tileState.boundVideoElement = videoElement;
       this.resolutionMonitor?.bindVideoElement(this.tileState.boundVideoElement);
       tileUpdated = true;
@@ -332,8 +329,7 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
       DefaultVideoTile.connectVideoStreamToVideoElement(
         this.tileState.boundVideoStream,
         this.tileState.boundVideoElement,
-        this.tileState.localTile,
-        this.tileController.vdiAdapter
+        this.tileState.localTile
       );
     } else {
       DefaultVideoTile.disconnectVideoStreamFromVideoElement(

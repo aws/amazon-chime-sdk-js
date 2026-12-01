@@ -8,16 +8,16 @@ export default class MockVDIAdapter implements VDIAdapter {
   readonly name = 'MockVDIAdapter';
   calls: [string, HTMLMediaElement, MediaStream | null, MediaStream | null][] = [];
 
-  bindVideoElement(element: HTMLVideoElement, stream: MediaStream): void {
-    this.record('bindVideoElement', element, stream);
+  bindVideoElement(element: HTMLVideoElement): void {
+    this.record('bindVideoElement', element, null);
   }
 
   unbindVideoElement(element: HTMLVideoElement): void {
     this.record('unbindVideoElement', element, null);
   }
 
-  bindAudioElement(element: HTMLAudioElement, stream: MediaStream): void {
-    this.record('bindAudioElement', element, stream);
+  bindAudioElement(element: HTMLAudioElement): void {
+    this.record('bindAudioElement', element, null);
   }
 
   unbindAudioElement(element: HTMLAudioElement): void {

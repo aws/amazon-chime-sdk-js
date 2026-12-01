@@ -542,13 +542,13 @@ export default class DefaultDeviceController
       this.trace('startVideoPreviewForVideoInput', element.id);
       return;
     }
+    this.vdiAdapter?.bindVideoElement?.(element);
     DefaultVideoTile.connectVideoStreamToVideoElement(
       this.chosenVideoTransformDevice
         ? this.chosenVideoTransformDevice.outputMediaStream
         : this.activeDevices['video'].stream,
       element,
-      true,
-      this.vdiAdapter
+      true
     );
     this.trace('startVideoPreviewForVideoInput', element.id);
   }
