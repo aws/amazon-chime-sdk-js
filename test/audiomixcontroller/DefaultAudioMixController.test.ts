@@ -13,6 +13,8 @@ import MediaStreamBrokerObserver from '../../src/mediastreambrokerobserver/Media
 import DOMMockBehavior from '../dommock/DOMMockBehavior';
 import DOMMockBuilder from '../dommock/DOMMockBuilder';
 import { createFakeTimers } from '../utils/fakeTimerHelper';
+import { citrixStream, makeCitrixAdapter, makeUcsdk } from '../vdi/citrix/FakeCitrixUCSDK';
+import MockVDIAdapter from '../vdi/MockVDIAdapter';
 
 describe('DefaultAudioMixController', () => {
   const expect: Chai.ExpectStatic = chai.expect;
@@ -431,6 +433,109 @@ describe('DefaultAudioMixController', () => {
       expect(spy.calledOnceWith(null)).to.be.true;
       mediaStreamBroker.removeMediaStreamBrokerObserver(defaultAudioMixController);
       spy.restore();
+    });
+  });
+
+  describe('VDI adapter', () => {
+    it('binds the element when the application binds it, before the stream', async () => {
+      const adapter = new MockVDIAdapter();
+      const controller = new DefaultAudioMixController(logger, adapter);
+      await controller.bindAudioElement(element);
+      const calls = adapter.callsOf('bindAudioElement');
+      expect(calls.length).to.equal(1);
+      expect(calls[0][0]).to.equal(element);
+      expect(calls[0][2]).to.not.be.ok;
+
+      await controller.bindAudioStream(stream);
+      expect(adapter.callsOf('bindAudioElement').length).to.equal(1);
+      expect(element.srcObject).to.equal(stream);
+    });
+
+    it('unbinds the element after clearing the stream', async () => {
+      const adapter = new MockVDIAdapter();
+      const controller = new DefaultAudioMixController(logger, adapter);
+      await controller.bindAudioElement(element);
+      await controller.bindAudioStream(stream);
+      controller.unbindAudioElement();
+
+      expect(adapter.callsOf('unbindAudioElement')).to.deep.equal([[element, null, null]]);
+    });
+
+    it('keeps the element bound across a Chromium sink change', async () => {
+      behavior.browserName = 'chrome';
+      domMockBuilder = new DOMMockBuilder(behavior);
+      const adapter = new MockVDIAdapter();
+      const controller = new DefaultAudioMixController(logger, adapter);
+      await controller.bindAudioElement(element);
+      await controller.bindAudioStream(stream);
+
+      await controller.bindAudioDevice(device);
+
+      expect(adapter.calls.map(call => call[0])).to.deep.equal(['bindAudioElement']);
+      expect(element.srcObject).to.equal(stream);
+    });
+
+    it('changes the sink and unbinds an element mapped by the Citrix UCSDK', async () => {
+      behavior.browserName = 'chrome';
+      domMockBuilder = new DOMMockBuilder(behavior);
+      const ucsdk = makeUcsdk();
+      const controller = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+      const citrix = citrixStream();
+      await controller.bindAudioElement(element);
+      await controller.bindAudioStream(citrix);
+
+      await controller.bindAudioDevice(device);
+      expect(element.sinkId).to.equal('device-id');
+      await controller.bindAudioDevice(null);
+      expect(element.sinkId).to.equal('default');
+      expect(element.srcObject).to.equal(citrix);
+
+      controller.unbindAudioElement();
+      expect((ucsdk.disposeAudioElement as sinon.SinonSpy).calledOnceWith(element)).to.be.true;
+    });
+
+    describe('binds an element the Citrix UCSDK disposed again before its stream', () => {
+      let ucsdk: ReturnType<typeof makeUcsdk>;
+      let first: DefaultAudioMixController;
+
+      beforeEach(async () => {
+        behavior.browserName = 'chrome';
+        domMockBuilder = new DOMMockBuilder(behavior);
+        ucsdk = makeUcsdk();
+        first = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+        await first.bindAudioElement(element);
+        await first.bindAudioStream(citrixStream());
+        first.unbindAudioElement();
+      });
+
+      it('without an output device', async () => {
+        const second = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+        await second.bindAudioElement(element);
+        const citrix = citrixStream();
+        await second.bindAudioStream(citrix);
+        expect(element.srcObject).to.equal(citrix);
+        expect((ucsdk.mapAudioElement as sinon.SinonSpy).calledTwice).to.be.true;
+      });
+
+      it('with an output device chosen first', async () => {
+        const second = new DefaultAudioMixController(logger, makeCitrixAdapter(ucsdk));
+        await second.bindAudioDevice(device);
+        await second.bindAudioElement(element);
+        expect(element.sinkId).to.equal('device-id');
+      });
+    });
+
+    it('only assigns srcObject without an adapter', async () => {
+      behavior.browserName = 'chrome';
+      domMockBuilder = new DOMMockBuilder(behavior);
+      const controller = new DefaultAudioMixController(logger);
+      await controller.bindAudioElement(element);
+      await controller.bindAudioStream(stream);
+      expect(element.srcObject).to.equal(stream);
+
+      await controller.bindAudioDevice(device);
+      controller.unbindAudioElement();
+      expect(element.srcObject).to.equal(null);
     });
   });
 });

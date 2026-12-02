@@ -31,6 +31,30 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     return new this.ucsdk.CitrixPeerConnection(configuration);
   }
 
+  // The endpoint draws redirected video over the browser window and plays
+  // redirected audio itself, so the UCSDK maps the elements the application binds.
+  // The UCSDK skips an element it already maps.
+  bindVideoElement(element: HTMLVideoElement): void {
+    this.ucsdk.mapVideoElement(element, this.windowHandle);
+  }
+
+  unbindVideoElement(element: HTMLVideoElement): void {
+    this.ucsdk.disposeVideoElement(element, this.windowHandle);
+  }
+
+  bindAudioElement(element: HTMLAudioElement): void {
+    this.ucsdk.mapAudioElement(element);
+  }
+
+  unbindAudioElement(element: HTMLAudioElement): void {
+    this.ucsdk.disposeAudioElement(element);
+  }
+
+  // The UCSDK rejects the empty sink ID.
+  getDefaultSinkId(): string {
+    return 'default';
+  }
+
   /**
    * Initializes the Bootstrap and the UCSDK, waits for the endpoint to connect, and returns
    * an adapter for it. Rejects if the window handle or the endpoint connection does not

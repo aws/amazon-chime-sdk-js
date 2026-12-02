@@ -2718,6 +2718,24 @@ describe('DefaultDeviceController', () => {
       expect(connectVideoStreamSpy.calledOnce).to.be.true;
       expect(disconnectVideoStreamSpy.calledOnce).to.be.true;
     });
+
+    it('maps and disposes the preview element with the Citrix adapter', async () => {
+      const ucsdk = makeUcsdk();
+      const stream = new MediaStream();
+      stream.addTrack(new MediaStreamTrack());
+      (ucsdk.getUserMedia as sinon.SinonStub).resolves(stream);
+      deviceController = new DefaultDeviceController(logger, {
+        vdiAdapter: makeCitrixAdapter(ucsdk),
+      });
+      await deviceController.startVideoInput(stringDeviceId);
+
+      deviceController.startVideoPreviewForVideoInput(element);
+      expect((ucsdk.mapVideoElement as sinon.SinonSpy).calledOnceWith(element, '0x1f')).to.be.true;
+
+      deviceController.stopVideoPreviewForVideoInput(element);
+      expect((ucsdk.disposeVideoElement as sinon.SinonSpy).calledOnceWith(element, '0x1f')).to.be
+        .true;
+    });
   });
 
   describe('device trigger', () => {

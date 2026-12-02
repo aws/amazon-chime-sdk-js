@@ -542,6 +542,7 @@ export default class DefaultDeviceController
       this.trace('startVideoPreviewForVideoInput', element.id);
       return;
     }
+    this.vdiAdapter?.bindVideoElement?.(element);
     DefaultVideoTile.connectVideoStreamToVideoElement(
       this.chosenVideoTransformDevice
         ? this.chosenVideoTransformDevice.outputMediaStream
@@ -554,6 +555,7 @@ export default class DefaultDeviceController
 
   stopVideoPreviewForVideoInput(element: HTMLVideoElement): void {
     DefaultVideoTile.disconnectVideoStreamFromVideoElement(element, false);
+    this.vdiAdapter?.unbindVideoElement?.(element);
     this.trace('stopVideoPreviewForVideoInput', element.id);
   }
 
