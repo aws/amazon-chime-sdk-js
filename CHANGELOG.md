@@ -9,12 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the `ICE_RELAY_PROTOCOL` client metric dimension, the client's protocol to the TURN server for the selected candidate, sent as the `RTCIceCandidateStats.relayProtocol` string the browser reports (such as `udp`, `tcp` or `tls`), which only the client can see. Nothing is sent when the selected candidate is not a relay or the browser does not report its relay protocol.
+- Added `VDIAdapter`, which lets a meeting run its media on a virtual desktop's endpoint instead of in the browser. Supply one through `MeetingSessionConfiguration.vdiAdapter` and the `vdiAdapter` option of `DefaultDeviceController`; without one the SDK uses the browser as before. The adapter can supply the peer connection and the `getUserMedia` and `enumerateDevices` calls, and the SDK uses the browser for anything it does not supply. When the application binds a video element to a tile, starts the video preview on one or binds the meeting audio element, the SDK calls the adapter's optional `bindVideoElement` or `bindAudioElement`, and it calls `unbindVideoElement` or `unbindAudioElement` after it clears the element's `srcObject` and stops using it, for a platform that renders media itself. The meeting audio element uses the adapter's optional `getDefaultSinkId` for the default output device. `DefaultMeetingSession` throws when a `DefaultDeviceController` and the configuration have different adapters. Content share always runs in the browser.
+- Added `CitrixVDIAdapter` for Citrix HDX media redirection. The application passes in an initialized Citrix UCSDK object and the window handle from the Citrix Bootstrap, or calls `CitrixVDIAdapter.connect` to initialize them; the SDK does not include the UCSDK. `CitrixMediaDevices` opens and lists the endpoint's devices. `CitrixVDIAdapter` maps the video and audio elements the application binds and disposes them when the SDK stops using them, and uses the `default` sink ID, because the UCSDK rejects the empty one.
+
 ### Removed
 
 ### Changed
 
 ### Fixed
 
+- Fixed remote video that sometimes never decodes on Chrome 159 and later after a resubscription, for example when a remote attendee restarts their video or starts content share. Chrome references an `RTCRtpScriptTransformer` only weakly until it has connected it, so the encoded transform worker now keeps each transformer for 10 seconds after `onrtctransform`.
 - Fixed `StatsCollector` logging `Cannot read properties of null (reading 'currentState')` when a WebRTC stats request that was in flight at `stop()` completes afterwards, for example when leaving a meeting. That last report is now processed without the CPU pressure metric instead of being dropped.
 
 ## [3.33.0] - 2026-07-08

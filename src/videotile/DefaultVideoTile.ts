@@ -133,14 +133,13 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
   destroy(): void {
     this.devicePixelRatioMonitor.removeObserver(this);
     this.resolutionMonitor?.bindVideoElement(null);
-    if (
-      this.tileState.boundVideoElement &&
-      this.tileState.boundVideoElement.srcObject === this.tileState.boundVideoStream
-    ) {
+    const element = this.tileState.boundVideoElement;
+    if (element && (!element.srcObject || element.srcObject === this.tileState.boundVideoStream)) {
       DefaultVideoTile.disconnectVideoStreamFromVideoElement(
         this.tileState.boundVideoElement,
         false
       );
+      this.tileController.vdiAdapter?.unbindVideoElement?.(this.tileState.boundVideoElement);
     }
     this.tileState = new VideoTileState();
   }
@@ -216,6 +215,9 @@ export default class DefaultVideoTile implements DevicePixelRatioObserver, Video
   bindVideoElement(videoElement: HTMLVideoElement | null): void {
     let tileUpdated = false;
     if (this.tileState.boundVideoElement !== videoElement) {
+      if (videoElement) {
+        this.tileController.vdiAdapter?.bindVideoElement?.(videoElement);
+      }
       this.tileState.boundVideoElement = videoElement;
       this.resolutionMonitor?.bindVideoElement(this.tileState.boundVideoElement);
       tileUpdated = true;
