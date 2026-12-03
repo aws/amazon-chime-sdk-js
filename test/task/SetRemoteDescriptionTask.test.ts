@@ -10,6 +10,7 @@ import AudioVideoControllerState from '../../src/audiovideocontroller/AudioVideo
 import NoOpAudioVideoController from '../../src/audiovideocontroller/NoOpAudioVideoController';
 import DefaultBrowserBehavior from '../../src/browserbehavior/DefaultBrowserBehavior';
 import MeetingSessionTURNCredentials from '../../src/meetingsession/MeetingSessionTURNCredentials';
+import SDP from '../../src/sdp/SDP';
 import SetRemoteDescriptionTask from '../../src/task/SetRemoteDescriptionTask';
 import Task from '../../src/task/Task';
 import DefaultVideoAndCaptureParameter from '../../src/videocaptureandencodeparameter/DefaultVideoCaptureAndEncodeParameter';
@@ -144,6 +145,50 @@ describe('SetRemoteDescriptionTask', () => {
       await runPromise;
       const peerSDPAnswer = context.peer.currentRemoteDescription.sdp;
       expect(peerSDPAnswer).to.be.equal(
+        SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO_PREFERS_H264_CBP_THEN_VP8
+      );
+    });
+
+    it('orders the answer by the offer with a VDI adapter and no send codec preferences', async () => {
+      context.audioVideoController.configuration.vdiAdapter = { name: 'Endpoint' };
+      context.sdpOfferInit = {
+        type: 'offer',
+        sdp: SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO_PREFERS_H264_CBP_THEN_VP8,
+      };
+      context.sdpAnswer = SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO;
+      const runPromise = task.run();
+      await tick(clock, ASYNC_WAIT_MS);
+      await runPromise;
+      expect(context.prioritizedSendVideoCodecCapabilities).to.deep.equal(
+        new SDP(
+          SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO_PREFERS_H264_CBP_THEN_VP8
+        ).prioritizedSendVideoCodecCapabilities()
+      );
+      expect(
+        context.currentVideoSendCodec.equals(VideoCodecCapability.h264ConstrainedBaselineProfile())
+      ).to.be.true;
+    });
+
+    it('keeps the answer order with a VDI adapter and no local offer', async () => {
+      context.audioVideoController.configuration.vdiAdapter = { name: 'Endpoint' };
+      context.sdpAnswer = SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO;
+      const runPromise = task.run();
+      await tick(clock, ASYNC_WAIT_MS);
+      await runPromise;
+      expect(context.peer.currentRemoteDescription.sdp).to.equal(
+        SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO
+      );
+    });
+
+    it('uses the send codec preferences over the offer with a VDI adapter', async () => {
+      context.audioVideoController.configuration.vdiAdapter = { name: 'Endpoint' };
+      context.sdpOfferInit = { type: 'offer', sdp: SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO };
+      context.sdpAnswer = SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO;
+      context.videoSendCodecPreferences = [VideoCodecCapability.h264(), VideoCodecCapability.vp8()];
+      const runPromise = task.run();
+      await tick(clock, ASYNC_WAIT_MS);
+      await runPromise;
+      expect(context.peer.currentRemoteDescription.sdp).to.equal(
         SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO_PREFERS_H264_CBP_THEN_VP8
       );
     });

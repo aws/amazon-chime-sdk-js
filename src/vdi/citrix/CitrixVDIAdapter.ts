@@ -5,6 +5,7 @@ import Logger from '../../logger/Logger';
 import VDIAdapter from '../VDIAdapter';
 import CitrixMediaDevices from './CitrixMediaDevices';
 import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
+import CitrixStreamConstraints from './CitrixStreamConstraints';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
 import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
@@ -22,12 +23,33 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly logger?: Logger;
   readonly mediaDevices: CitrixMediaDevices;
   private silentAudioContext: ReturnType<CitrixUCSDK['createAudioContext']> = null;
+  private constraints: CitrixStreamConstraints | null = null;
 
   constructor(options: CitrixVDIAdapterOptions) {
     this.ucsdk = options.ucsdk;
     this.windowHandle = options.windowHandle;
     this.logger = options.logger;
     this.mediaDevices = new CitrixMediaDevices(this);
+  }
+
+  /** The latest constraints the endpoint reported, or null before the first report. */
+  get streamConstraints(): CitrixStreamConstraints | null {
+    return this.constraints;
+  }
+
+  /**
+   * Records the endpoint's constraints. `connect` calls this for each
+   * `vdiStreamConstraintsChanged` event. When another component owns the UCSDK VM event
+   * callback, it passes the event here.
+   */
+  setStreamConstraints(constraints: CitrixStreamConstraints): void {
+    this.constraints = {
+      maxParticipantResolutions: constraints.maxParticipantResolutions,
+      maxIncomingStreams: constraints.maxIncomingStreams,
+      maxOutgoingResolution: constraints.maxOutgoingResolution,
+      maxSimulcastLayers: constraints.maxSimulcastLayers,
+    };
+    this.logger?.info(`CitrixVDIAdapter: stream constraints ${JSON.stringify(this.constraints)}`);
   }
 
   createPeerConnection(configuration: RTCConfiguration): RTCPeerConnection {
@@ -107,8 +129,13 @@ export default class CitrixVDIAdapter implements VDIAdapter {
       throw new Error('CitrixVDIAdapter: the Bootstrap returned no window handle');
     }
     // TODO: handle VDI disconnection and reconnection in a follow-up PR.
+    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
     const connected = new Promise<void>((resolve, reject) => {
       ucsdk.setVMEventCallback(event => {
+        if (event.event === 'vdiStreamConstraintsChanged') {
+          adapter.setStreamConstraints(event as CitrixStreamConstraints);
+          return;
+        }
         if (event.event === 'vdiClientDisconnected') {
           logger?.warn(
             `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
@@ -133,7 +160,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     });
     ucsdk.initUCSDK(vendor);
     await withTimeout(connected, timeoutMs, 'endpoint connection');
-    return new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
+    return adapter;
   }
 }
 

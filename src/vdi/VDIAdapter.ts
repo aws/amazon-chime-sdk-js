@@ -1,6 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import VideoCodecCapability from '../sdp/VideoCodecCapability';
+
 /**
  * A virtual desktop platform that runs media on the user's device instead of in
  * the browser. Supply one through `MeetingSessionConfiguration.vdiAdapter` and the
@@ -36,6 +38,13 @@ export default interface VDIAdapter {
    * transform worker and does not prefer redundant audio. Without it, true.
    */
   readonly supportsEncodedTransforms?: boolean;
+
+  /**
+   * The video send codec order to use when the application sets none and simulcast is
+   * off. Without it, the SDK sends the endpoint's first offered codec that the server
+   * supports, instead of its browser default. `setVideoCodecSendPreferences` still applies.
+   */
+  readonly videoSendCodecPreferences?: VideoCodecCapability[];
 
   /**
    * Called when the application binds a video element to a tile or starts the

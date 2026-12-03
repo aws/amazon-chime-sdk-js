@@ -57,6 +57,14 @@ export default class SetRemoteDescriptionTask extends BaseTask {
           ? this.context.meetingSupportedVideoSendCodecPreferences
           : this.context.videoSendCodecPreferences
       ).sdp;
+    } else if (
+      this.context.audioVideoController.configuration.vdiAdapter !== undefined &&
+      this.context.sdpOfferInit !== null
+    ) {
+      // The VDI endpoint encodes, so send its first codec that the server supports.
+      sdp = new SDP(sdp).withVideoSendCodecPreferences(
+        new SDP(this.context.sdpOfferInit.sdp).prioritizedSendVideoCodecCapabilities()
+      ).sdp;
     }
     this.context.prioritizedSendVideoCodecCapabilities = new SDP(
       sdp
