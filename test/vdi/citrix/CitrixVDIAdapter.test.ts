@@ -208,6 +208,17 @@ describe('CitrixVDIAdapter', () => {
 
   describe('connect', () => {
     let bootstrap: CitrixBootstrap;
+    let addEventListener: sinon.SinonStub;
+
+    beforeEach(() => {
+      addEventListener = sinon.stub();
+      window.addEventListener = addEventListener;
+    });
+
+    afterEach(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      delete (window as any).addEventListener;
+    });
 
     function makeBootstrap(handle: Promise<string>, initialized = false): CitrixBootstrap {
       return {
@@ -243,6 +254,42 @@ describe('CitrixVDIAdapter', () => {
         )
       ).to.be.true;
       expect(adapter.windowHandle).to.equal('0x2a');
+    });
+
+    it('removes the overlays and deinitializes the UCSDK once the page is hidden', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      emitOnRegister({ event: 'vdiClientConnected' });
+      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      expect(addEventListener.calledOnce).to.be.true;
+      const [type, listener, options] = addEventListener.firstCall.args;
+      expect(type).to.equal('pagehide');
+      expect(options).to.deep.equal({ once: true });
+      expect((ucsdk.onWindowClose as sinon.SinonStub).called).to.be.false;
+
+      listener();
+      expect((ucsdk.onWindowClose as sinon.SinonStub).calledOnceWith('0x2a')).to.be.true;
+      expect((ucsdk.deinitUCSDK as sinon.SinonStub).calledOnce).to.be.true;
+      expect(
+        (ucsdk.deinitUCSDK as sinon.SinonStub).calledAfter(ucsdk.onWindowClose as sinon.SinonStub)
+      ).to.be.true;
+    });
+
+    it('logs when the page is hidden', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const logger = new NoOpLogger();
+      const info = sinon.spy(logger, 'info');
+      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', logger });
+      addEventListener.firstCall.args[1]();
+      expect(info.calledWith('CitrixVDIAdapter: page hidden, releasing the endpoint')).to.be.true;
+    });
+
+    it('does not listen for pagehide when the endpoint does not connect', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      (ucsdk.isFeatureOn as sinon.SinonStub).returns(false);
+      emitOnRegister({ event: 'vdiClientConnected' });
+      await expect(CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })).to.be.rejected;
+      expect(addEventListener.called).to.be.false;
     });
 
     it('records the stream constraints sent before and after the endpoint connects', async () => {

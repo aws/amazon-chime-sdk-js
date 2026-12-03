@@ -10,6 +10,8 @@ export type CitrixPeerConnection = RTCPeerConnection & {
 /** The Citrix UCSDK (`CitrixWebRTC`) calls used here. The application supplies the object. */
 export default interface CitrixUCSDK {
   initUCSDK(vendor: string): void;
+  deinitUCSDK(): void;
+  onWindowClose(windowHandle: string): void;
   setVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
   isFeatureOn(feature: string): boolean;
   CitrixPeerConnection: new (configuration: RTCConfiguration) => CitrixPeerConnection;

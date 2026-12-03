@@ -25,6 +25,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly mediaDevices: CitrixMediaDevices;
   private constraints: CitrixStreamConstraints | null = null;
 
+  // TODO: an adapter constructed without connect() does not remove its video overlays on pagehide.
   constructor(options: CitrixVDIAdapterOptions) {
     this.ucsdk = options.ucsdk;
     this.windowHandle = options.windowHandle;
@@ -113,7 +114,8 @@ export default class CitrixVDIAdapter implements VDIAdapter {
    * Initializes the Bootstrap and the UCSDK, waits for the endpoint to connect, and returns
    * an adapter for it. Rejects if the window handle or the endpoint connection does not
    * arrive within `timeoutMs` each, or the endpoint cannot redirect WebRTC, so the
-   * application can join without one instead.
+   * application can join without one instead. When the page is hidden, it removes the
+   * window's video overlays and deinitializes the UCSDK.
    *
    * This registers the UCSDK VM event callback, which holds a single listener. When another
    * component on the page already initialized the UCSDK, such as a Citrix softphone,
@@ -164,6 +166,19 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     });
     ucsdk.initUCSDK(vendor);
     await withTimeout(connected, timeoutMs, 'endpoint connection');
+    // Expected (WebRTC): leaving the page releases its media.
+    // Actual (UCSDK): the endpoint keeps drawing the page's video over the next page.
+    // Patch: remove the window's overlays and deinitialize the UCSDK when the page is hidden.
+    // TODO: a page restored from the back/forward cache needs connect() again.
+    window.addEventListener(
+      'pagehide',
+      () => {
+        logger?.info('CitrixVDIAdapter: page hidden, releasing the endpoint');
+        ucsdk.onWindowClose(windowHandle);
+        ucsdk.deinitUCSDK();
+      },
+      { once: true }
+    );
     return adapter;
   }
 }
