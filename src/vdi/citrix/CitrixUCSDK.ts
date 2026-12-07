@@ -17,6 +17,7 @@ export default interface CitrixUCSDK {
   CitrixPeerConnection: new (configuration: RTCConfiguration) => CitrixPeerConnection;
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
   enumerateDevices(): Promise<MediaDeviceInfo[]>;
+  setClientAreaOffset(x: number, y: number, windowHandle: string, autoAdjust: boolean): void;
   mapVideoElement(element: HTMLVideoElement, windowHandle: string): void;
   disposeVideoElement(element: HTMLVideoElement, windowHandle: string): void;
   mapAudioElement(element: HTMLAudioElement): void;

@@ -167,6 +167,13 @@ describe('CitrixVDIAdapter', () => {
           .true;
       });
 
+      it('lets the UCSDK add the title bar height before it maps an element', () => {
+        adapter.bindVideoElement(element);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.calledOnceWith(0, 0, '0x1f', true)).to.be.true;
+        expect(setOffset.calledBefore(ucsdk.mapVideoElement as sinon.SinonSpy)).to.be.true;
+      });
+
       it('disposes an element with the window handle', () => {
         adapter.bindVideoElement(element);
         adapter.unbindVideoElement(element);

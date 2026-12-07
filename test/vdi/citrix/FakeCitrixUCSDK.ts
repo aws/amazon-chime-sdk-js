@@ -69,6 +69,7 @@ export function makeUcsdk(devices: MediaDeviceInfo[] = []): CitrixUCSDK {
     onWindowClose: sinon.stub(),
     setVMEventCallback: sinon.stub(),
     isFeatureOn: sinon.stub().returns(true),
+    setClientAreaOffset: sinon.spy(),
     mapVideoElement: sinon.spy((element: HTMLVideoElement) =>
       mapElement(element, 'remoteVideoElement')
     ),
