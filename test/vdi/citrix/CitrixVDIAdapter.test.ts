@@ -180,6 +180,86 @@ describe('CitrixVDIAdapter', () => {
         expect((ucsdk.disposeVideoElement as sinon.SinonSpy).calledOnceWith(element, '0x1f')).to.be
           .true;
       });
+
+      describe('scrolls', () => {
+        let doc: {
+          addEventListener: sinon.SinonSpy;
+          removeEventListener: sinon.SinonSpy;
+          defaultView: { dispatchEvent: sinon.SinonSpy };
+        };
+        const videoIn = (ownerDocument: unknown): HTMLVideoElement =>
+          ({ ownerDocument }) as unknown as HTMLVideoElement;
+        // A scroll target that contains only the given elements.
+        const scrollOf = (...contained: unknown[]): Event =>
+          ({
+            target: { contains: (node: unknown) => contained.includes(node) },
+          }) as unknown as Event;
+
+        beforeEach(() => {
+          doc = {
+            addEventListener: sinon.spy(),
+            removeEventListener: sinon.spy(),
+            defaultView: { dispatchEvent: sinon.spy() },
+          };
+        });
+
+        it('passes a scroll of an element that contains the video on to the window', () => {
+          const video = videoIn(doc);
+          adapter.bindVideoElement(video);
+          expect(doc.addEventListener.calledOnce).to.be.true;
+          const [type, forward, capture] = doc.addEventListener.firstCall.args;
+          expect(type).to.equal('scroll');
+          expect(capture).to.be.true;
+          forward(scrollOf(video));
+          expect(doc.defaultView.dispatchEvent.calledOnce).to.be.true;
+          expect(doc.defaultView.dispatchEvent.firstCall.args[0].type).to.equal('scroll');
+        });
+
+        it('ignores a scroll of an element that does not contain the video', () => {
+          adapter.bindVideoElement(videoIn(doc));
+          doc.addEventListener.firstCall.args[1](scrollOf());
+          expect(doc.defaultView.dispatchEvent.called).to.be.false;
+        });
+
+        it('does not repeat a document scroll, which already reaches the window', () => {
+          adapter.bindVideoElement(videoIn(doc));
+          doc.addEventListener.firstCall.args[1]({ target: doc } as unknown as Event);
+          expect(doc.defaultView.dispatchEvent.called).to.be.false;
+        });
+
+        it('listens once per element and stops when it is disposed', () => {
+          const video = videoIn(doc);
+          adapter.bindVideoElement(video);
+          adapter.bindVideoElement(video);
+          expect(doc.addEventListener.calledOnce).to.be.true;
+          adapter.unbindVideoElement(video);
+          adapter.unbindVideoElement(video);
+          expect(
+            doc.removeEventListener.calledOnceWith(
+              'scroll',
+              doc.addEventListener.firstCall.args[1],
+              true
+            )
+          ).to.be.true;
+        });
+
+        it('stops listening on the document it was bound in after the element moves', () => {
+          const video = videoIn(doc);
+          adapter.bindVideoElement(video);
+          (video as unknown as { ownerDocument: unknown }).ownerDocument = { defaultView: null };
+          adapter.unbindVideoElement(video);
+          expect(doc.removeEventListener.calledOnce).to.be.true;
+        });
+
+        it('skips an element with no document or window', () => {
+          const noWindow = { addEventListener: sinon.spy(), defaultView: null as null };
+          adapter.bindVideoElement(videoIn(undefined));
+          adapter.bindVideoElement(videoIn(noWindow));
+          adapter.unbindVideoElement(videoIn(doc));
+          expect(noWindow.addEventListener.called).to.be.false;
+          expect(doc.removeEventListener.called).to.be.false;
+        });
+      });
     });
 
     describe('audio elements', () => {

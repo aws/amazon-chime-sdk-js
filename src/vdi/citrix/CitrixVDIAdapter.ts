@@ -24,6 +24,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly logger?: Logger;
   readonly mediaDevices: CitrixMediaDevices;
   private constraints: CitrixStreamConstraints | null = null;
+  private readonly stopScrollForwarding = new Map<HTMLVideoElement, () => void>();
 
   // TODO: an adapter constructed without connect() does not remove its video overlays on pagehide.
   constructor(options: CitrixVDIAdapterOptions) {
@@ -88,10 +89,44 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   bindVideoElement(element: HTMLVideoElement): void {
     this.ucsdk.setClientAreaOffset(0, 0, this.windowHandle, true);
     this.ucsdk.mapVideoElement(element, this.windowHandle);
+    this.forwardScrolls(element);
   }
 
   unbindVideoElement(element: HTMLVideoElement): void {
     this.ucsdk.disposeVideoElement(element, this.windowHandle);
+    this.stopForwardingScrolls(element);
+  }
+
+  // Expected: the endpoint moves the video when anything that contains it scrolls.
+  // Actual (UCSDK): it updates positions on window scroll, wheel, navigation keys, resize and
+  //   DOM changes. An element scrolled by its scroll bar or by code triggers none of these, and a
+  //   wheel scroll updates before the scroll ends, so the endpoint draws at the old position and
+  //   the video looks black.
+  // Patch: pass scrolls of elements that contain the video on to the window.
+  // TODO: remove once the UCSDK listens for element scrolls.
+  // TODO: forward once per scroll when several videos share a scrolling container.
+  private forwardScrolls(element: HTMLVideoElement): void {
+    const doc = element.ownerDocument;
+    const view = doc?.defaultView ?? null;
+    if (view === null || this.stopScrollForwarding.has(element)) {
+      return;
+    }
+    const forward = (event: Event): void => {
+      if (event.target !== doc && (event.target as Node).contains(element)) {
+        view.dispatchEvent(new Event('scroll'));
+      }
+    };
+    doc.addEventListener('scroll', forward, true);
+    this.stopScrollForwarding.set(element, () => doc.removeEventListener('scroll', forward, true));
+  }
+
+  private stopForwardingScrolls(element: HTMLVideoElement): void {
+    const stop = this.stopScrollForwarding.get(element);
+    if (stop === undefined) {
+      return;
+    }
+    stop();
+    this.stopScrollForwarding.delete(element);
   }
 
   bindAudioElement(element: HTMLAudioElement): void {
