@@ -193,10 +193,7 @@ export default class DefaultAudioVideoController
     this.sessionStateController = new DefaultSessionStateController(this._logger);
     this._configuration = configuration;
 
-    this._encodedTransformWorkerManager =
-      configuration.vdiAdapter?.supportsEncodedTransforms === false
-        ? undefined
-        : encodedTransformWorkerManager;
+    this._encodedTransformWorkerManager = encodedTransformWorkerManager;
     this._meetingSessionTimingManager = new MeetingSessionTimingManager(logger);
 
     this._webSocketAdapter = webSocketAdapter;

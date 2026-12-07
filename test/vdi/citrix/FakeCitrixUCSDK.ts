@@ -81,7 +81,11 @@ export function makeUcsdk(devices: MediaDeviceInfo[] = []): CitrixUCSDK {
     ),
     createAudioContext: sinon.stub().callsFake(() => ({
       createMediaStreamDestination: () => {
-        const track = { kind: 'audio', getSettings: (): MediaTrackSettings => undefined };
+        const track = {
+          kind: 'audio',
+          getSettings: (): MediaTrackSettings => undefined,
+          stop: sinon.stub(),
+        };
         return { stream: { getTracks: () => [track] } as unknown as MediaStream };
       },
       close: sinon.stub().resolves(),

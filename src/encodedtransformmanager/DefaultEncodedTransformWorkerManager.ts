@@ -8,6 +8,7 @@ import {
 import { DisabledEncodedTransformsConfiguration } from '../encodedtransformworker/EncodedTransformWorker';
 import EncodedTransformWorkerCode from '../encodedtransformworkercode/EncodedTransformWorkerCode';
 import Logger from '../logger/Logger';
+import VDIAdapter from '../vdi/VDIAdapter';
 import EncodedTransformWorkerManager, {
   EncodedTransformWorkerManagerObserver,
 } from './EncodedTransformWorkerManager';
@@ -42,7 +43,7 @@ export default class DefaultEncodedTransformWorkerManager implements EncodedTran
     // @ts-ignore
     !!RTCRtpSender.prototype.createEncodedStreams;
 
-  constructor(logger: Logger) {
+  constructor(logger: Logger, vdiAdapter?: VDIAdapter) {
     this.logger = logger;
 
     this.logger.info(
@@ -50,6 +51,10 @@ export default class DefaultEncodedTransformWorkerManager implements EncodedTran
     );
 
     if (!this.supportsRTCScriptTransform && !this.supportsInsertableStreams) {
+      this.disabled = true;
+    }
+    if (vdiAdapter?.supportsEncodedTransforms === false) {
+      this.logger.info(`[EncodedTransform] Disabled, ${vdiAdapter.name} encodes on its endpoint`);
       this.disabled = true;
     }
   }

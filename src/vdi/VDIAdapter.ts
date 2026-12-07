@@ -23,12 +23,12 @@ export default interface VDIAdapter {
   readonly mediaDevices?: Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'>;
 
   /**
-   * The stream sent when no microphone is selected, for a peer connection that
-   * refuses the SDK's Web Audio track. Without it, or when it returns null, the
-   * SDK sends the Web Audio track. It must not reject, and the stream must stay
-   * silent with its tracks enabled, because unmute enables them.
+   * Creates the Web Audio context for the stream sent when no microphone is selected,
+   * for a peer connection that refuses the SDK's browser Web Audio track. The SDK sends
+   * the stream of a destination with no input, and closes the context when it stops the
+   * stream. Without it, or when it returns null, the SDK uses browser Web Audio.
    */
-  createSilentAudioStream?(): Promise<MediaStream | null>;
+  createAudioContext?(): Pick<AudioContext, 'createMediaStreamDestination' | 'close'> | null;
 
   /**
    * False when the platform encodes and decodes on its endpoint, so there are no

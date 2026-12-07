@@ -59,7 +59,10 @@ export default class DefaultMeetingSession implements MeetingSession, Destroyabl
       deviceController.eventController = this.eventController;
     }
 
-    this.encodedTransformWorkerManager = new DefaultEncodedTransformWorkerManager(this._logger);
+    this.encodedTransformWorkerManager = new DefaultEncodedTransformWorkerManager(
+      this._logger,
+      configuration.vdiAdapter
+    );
 
     this.audioVideoController = new DefaultAudioVideoController(
       this._configuration,

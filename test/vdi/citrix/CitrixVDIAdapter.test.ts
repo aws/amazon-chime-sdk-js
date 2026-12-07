@@ -60,20 +60,24 @@ describe('CitrixVDIAdapter', () => {
     ).to.be.instanceOf(FakePeerConnection);
   });
 
-  describe('createSilentAudioStream', () => {
-    it('returns the stream of an endpoint Web Audio destination', async () => {
+  describe('createAudioContext', () => {
+    it('makes destinations on the endpoint Web Audio', () => {
       const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
-      expect(await adapter.createSilentAudioStream()).to.exist;
+      expect(adapter.createAudioContext().createMediaStreamDestination().stream).to.exist;
+      expect((ucsdk.createAudioContext as sinon.SinonStub).calledOnce).to.be.true;
       expect((ucsdk.getUserMedia as sinon.SinonStub).called).to.be.false;
     });
 
-    it('reports empty track settings until the endpoint sends them', async () => {
+    it('reports empty track settings until the endpoint sends them', () => {
       const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
-      const track = (await adapter.createSilentAudioStream()).getTracks()[0];
+      const track = adapter
+        .createAudioContext()
+        .createMediaStreamDestination()
+        .stream.getTracks()[0];
       expect(track.getSettings()).to.deep.equal({});
     });
 
-    it('reports the track settings the endpoint sent', async () => {
+    it('reports the track settings the endpoint sent', () => {
       const settings = { deviceId: 'web-audio' };
       (ucsdk.createAudioContext as sinon.SinonStub).returns({
         createMediaStreamDestination: () => ({
@@ -82,39 +86,33 @@ describe('CitrixVDIAdapter', () => {
         close: sinon.stub().resolves(),
       });
       const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
-      const track = (await adapter.createSilentAudioStream()).getTracks()[0];
+      const track = adapter
+        .createAudioContext()
+        .createMediaStreamDestination()
+        .stream.getTracks()[0];
       expect(track.getSettings()).to.equal(settings);
     });
 
-    it('closes the previous Web Audio context', async () => {
-      const logger = new NoOpLogger();
-      const warn = sinon.spy(logger, 'warn');
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger });
-      await adapter.createSilentAudioStream();
-      const first = (ucsdk.createAudioContext as sinon.SinonStub).firstCall.returnValue;
-      first.close.rejects(new Error('gone'));
-      await adapter.createSilentAudioStream();
-      expect(first.close.calledOnce).to.be.true;
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(warn.calledWith('CitrixVDIAdapter: closing Web Audio failed: Error: gone')).to.be.true;
-      const silent = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
-      await silent.createSilentAudioStream();
-      (
-        (ucsdk.createAudioContext as sinon.SinonStub).lastCall.returnValue.close as sinon.SinonStub
-      ).rejects(new Error('gone'));
-      await silent.createSilentAudioStream();
-      await new Promise(resolve => setTimeout(resolve, 0));
+    it('closes the endpoint Web Audio', async () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      await adapter.createAudioContext().close();
+      const context = (ucsdk.createAudioContext as sinon.SinonStub).firstCall.returnValue;
+      expect(context.close.calledOnce).to.be.true;
     });
 
-    it('logs an error and returns null when the endpoint has no Web Audio', async () => {
+    it('returns null when the endpoint is disconnected', () => {
+      (ucsdk.createAudioContext as sinon.SinonStub).returns(undefined);
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      expect(adapter.createAudioContext()).to.be.null;
+    });
+
+    it('logs an error and returns null when the endpoint has no Web Audio', () => {
       (ucsdk.createAudioContext as sinon.SinonStub).returns(null);
       const logger = new NoOpLogger();
       const error = sinon.spy(logger, 'error');
       const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger });
-      expect(await adapter.createSilentAudioStream()).to.be.null;
+      expect(adapter.createAudioContext()).to.be.null;
       expect(error.calledOnce).to.be.true;
-      expect(await new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }).createSilentAudioStream())
-        .to.be.null;
     });
   });
 

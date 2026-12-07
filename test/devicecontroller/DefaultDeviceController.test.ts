@@ -2983,6 +2983,7 @@ describe('DefaultDeviceController', () => {
       (ucsdk.getUserMedia as sinon.SinonStub).resolves(stream);
       (ucsdk.createAudioContext as sinon.SinonStub).returns({
         createMediaStreamDestination: () => ({ stream }),
+        close: sinon.stub().resolves(),
       });
       return makeCitrixAdapter(ucsdk);
     }
@@ -3044,14 +3045,28 @@ describe('DefaultDeviceController', () => {
       }
     });
 
-    it('uses the endpoint silent audio stream when no device is selected', async () => {
+    it('uses the endpoint Web Audio when no device is selected', async () => {
       deviceController = new DefaultDeviceController(logger, { vdiAdapter: adapterWith() });
       await deviceController.startAudioInput(null);
       expect((ucsdk.createAudioContext as sinon.SinonStub).calledOnce).to.be.true;
       expect((ucsdk.getUserMedia as sinon.SinonStub).called).to.be.false;
     });
 
-    it('falls back to the Web Audio track when the endpoint has no silent stream', async () => {
+    it('closes the endpoint Web Audio when the silent stream stops', async () => {
+      const warn = sinon.spy(logger, 'warn');
+      deviceController = new DefaultDeviceController(logger, { vdiAdapter: adapterWith() });
+      await deviceController.startAudioInput(null);
+      const context = (ucsdk.createAudioContext as sinon.SinonStub).firstCall.returnValue;
+      expect(context.close.called).to.be.false;
+      context.close.rejects(new Error('gone'));
+      await deviceController.stopAudioInput();
+      expect(context.close.calledOnce).to.be.true;
+      await context.close.firstCall.returnValue.catch((): void => {});
+      expect(warn.calledWith('failed to close the silent audio context: Error: gone')).to.be.true;
+      warn.restore();
+    });
+
+    it('falls back to browser Web Audio when the endpoint has none', async () => {
       const adapter = adapterWith();
       (ucsdk.createAudioContext as sinon.SinonStub).returns(null);
       deviceController = new DefaultDeviceController(logger, { vdiAdapter: adapter });
@@ -3059,7 +3074,7 @@ describe('DefaultDeviceController', () => {
       expect(stream).to.exist;
     });
 
-    it('uses the Web Audio track when the adapter supplies no silent stream', async () => {
+    it('uses browser Web Audio when the adapter supplies none', async () => {
       deviceController = new DefaultDeviceController(logger, { vdiAdapter: { name: 'Other' } });
       const stream = await deviceController.startAudioInput(null);
       expect(stream).to.exist;
