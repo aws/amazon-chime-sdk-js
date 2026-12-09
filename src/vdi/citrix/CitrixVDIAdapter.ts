@@ -10,6 +10,7 @@ import CitrixStreamConstraints from './CitrixStreamConstraints';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
 import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
+import CitrixVMEvent from './CitrixVMEvent';
 
 /**
  * Citrix HDX media redirection. The SDK does not include the UCSDK; the
@@ -153,9 +154,8 @@ export default class CitrixVDIAdapter implements VDIAdapter {
    * application can join without one instead. When the page is hidden, it removes the
    * window's video overlays and deinitializes the UCSDK.
    *
-   * This registers the UCSDK VM event callback, which holds a single listener. When another
-   * component on the page already initialized the UCSDK, such as a Citrix softphone,
-   * construct the adapter with that component's window handle instead.
+   * When another component on the page already connected the endpoint, such as a Citrix
+   * softphone, the UCSDK sends `vdiClientConnected` again to the callback it adds.
    */
   static async connect(options: CitrixVDIAdapterConnectOptions): Promise<CitrixVDIAdapter> {
     const { ucsdk, bootstrap, vendor, timeoutMs = 10000, logger } = options;
@@ -170,27 +170,30 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     }
     // TODO: handle VDI disconnection and reconnection in a follow-up PR.
     const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
-    const connected = new Promise<void>((resolve, reject) => {
-      // TODO: add a listener instead once the UCSDK supports more than one VM event callback, so
-      // an adapter sharing the UCSDK with another component also gets the stream constraints.
-      ucsdk.setVMEventCallback(event => {
-        if (event.event === 'vdiStreamConstraintsChanged') {
-          adapter.setStreamConstraints(event as CitrixStreamConstraints);
-          return;
-        }
-        if (event.event === 'vdiClientDisconnected') {
-          logger?.warn(
-            `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
-          );
-          return;
-        }
-        if (event.event !== 'vdiClientConnected') {
-          logger?.info(`CitrixVDIAdapter: VM event ${event.event}`);
-          return;
-        }
-        logger?.info(
-          `CitrixVDIAdapter: endpoint connected, version ${JSON.stringify(event.version)}`
+    // Assigned in the Promise executor below, which runs before the UCSDK can send an event.
+    let onEndpointConnected: () => void;
+    const onVMEvent = (event: CitrixVMEvent): void => {
+      if (event.event === 'vdiStreamConstraintsChanged') {
+        adapter.setStreamConstraints(event as CitrixStreamConstraints);
+        return;
+      }
+      if (event.event === 'vdiClientDisconnected') {
+        logger?.warn(
+          `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
         );
+        return;
+      }
+      if (event.event !== 'vdiClientConnected') {
+        logger?.info(`CitrixVDIAdapter: VM event ${event.event}`);
+        return;
+      }
+      logger?.info(
+        `CitrixVDIAdapter: endpoint connected, version ${JSON.stringify(event.version)}`
+      );
+      onEndpointConnected();
+    };
+    const endpointConnectedPromise = new Promise<void>((resolve, reject) => {
+      onEndpointConnected = () => {
         if (!ucsdk.isFeatureOn('webrtc1.0')) {
           reject(new Error('CitrixVDIAdapter: the endpoint does not support WebRTC redirection'));
         } else if (!ucsdk.isFeatureOn('smart_sync')) {
@@ -198,10 +201,18 @@ export default class CitrixVDIAdapter implements VDIAdapter {
         } else {
           resolve();
         }
-      });
+      };
+      ucsdk.addVMEventCallback(onVMEvent);
+      // A second initUCSDK only logs that the UCSDK is already initialized.
+      // TODO: the stream constraints the endpoint sent before this listener are not known.
+      ucsdk.initUCSDK(vendor);
     });
-    ucsdk.initUCSDK(vendor);
-    await withTimeout(connected, timeoutMs, 'endpoint connection');
+    try {
+      await withTimeout(endpointConnectedPromise, timeoutMs, 'endpoint connection');
+    } catch (error) {
+      ucsdk.removeVMEventCallback(onVMEvent);
+      throw error;
+    }
     // Expected (WebRTC): leaving the page releases its media.
     // Actual (UCSDK): the endpoint keeps drawing the page's video over the next page.
     // Patch: remove the window's overlays and deinitialize the UCSDK when the page is hidden.

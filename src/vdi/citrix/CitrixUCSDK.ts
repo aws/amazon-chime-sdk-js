@@ -12,7 +12,8 @@ export default interface CitrixUCSDK {
   initUCSDK(vendor: string): void;
   deinitUCSDK(): void;
   onWindowClose(windowHandle: string): void;
-  setVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
+  addVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
+  removeVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
   isFeatureOn(feature: string): boolean;
   CitrixPeerConnection: new (configuration: RTCConfiguration) => CitrixPeerConnection;
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
