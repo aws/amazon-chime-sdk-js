@@ -57,12 +57,14 @@ import CheckNetworkTCPConnectivityFeedback from './meetingreadinesschecker/Check
 import CheckNetworkUDPConnectivityFeedback from './meetingreadinesschecker/CheckNetworkUDPConnectivityFeedback';
 import CheckVideoConnectivityFeedback from './meetingreadinesschecker/CheckVideoConnectivityFeedback';
 import CheckVideoInputFeedback from './meetingreadinesschecker/CheckVideoInputFeedback';
+import CitrixBackgroundEffect from './vdi/citrix/CitrixBackgroundEffect';
 import CitrixBootstrap from './vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from './vdi/citrix/CitrixMediaDevices';
 import CitrixStreamConstraints from './vdi/citrix/CitrixStreamConstraints';
 import CitrixUCSDK from './vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from './vdi/citrix/CitrixVDIAdapter';
 import CitrixVDIAdapterConnectOptions from './vdi/citrix/CitrixVDIAdapterConnectOptions';
+import CitrixVDIAdapterObserver from './vdi/citrix/CitrixVDIAdapterObserver';
 import CitrixVDIAdapterOptions from './vdi/citrix/CitrixVDIAdapterOptions';
 import CitrixVMEvent from './vdi/citrix/CitrixVMEvent';
 import CleanRestartedSessionTask from './task/CleanRestartedSessionTask';
@@ -447,12 +449,14 @@ export {
   CheckNetworkUDPConnectivityFeedback,
   CheckVideoConnectivityFeedback,
   CheckVideoInputFeedback,
+  CitrixBackgroundEffect,
   CitrixBootstrap,
   CitrixMediaDevices,
   CitrixStreamConstraints,
   CitrixUCSDK,
   CitrixVDIAdapter,
   CitrixVDIAdapterConnectOptions,
+  CitrixVDIAdapterObserver,
   CitrixVDIAdapterOptions,
   CitrixVMEvent,
   CleanRestartedSessionTask,
