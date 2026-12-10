@@ -4,11 +4,13 @@
 import Logger from '../../logger/Logger';
 import VideoCodecCapability from '../../sdp/VideoCodecCapability';
 import VDIAdapter from '../VDIAdapter';
+import CitrixBackgroundEffect from './CitrixBackgroundEffect';
 import CitrixMediaDevices from './CitrixMediaDevices';
 import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
 import CitrixStreamConstraints from './CitrixStreamConstraints';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
+import CitrixVDIAdapterObserver from './CitrixVDIAdapterObserver';
 import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
 import CitrixVMEvent from './CitrixVMEvent';
 
@@ -26,6 +28,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly mediaDevices: CitrixMediaDevices;
   private constraints: CitrixStreamConstraints | null = null;
   private readonly stopScrollForwarding = new Map<HTMLVideoElement, () => void>();
+  private readonly observers = new Set<CitrixVDIAdapterObserver>();
 
   // TODO: an adapter constructed without connect() does not remove its video overlays on pagehide.
   constructor(options: CitrixVDIAdapterOptions) {
@@ -148,6 +151,89 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   }
 
   /**
+   * Add observers as soon as the connect call resolves: an observer added later is not told
+   * about a disconnect that came before it.
+   */
+  addObserver(observer: CitrixVDIAdapterObserver): void {
+    this.observers.add(observer);
+  }
+
+  removeObserver(observer: CitrixVDIAdapterObserver): void {
+    this.observers.delete(observer);
+  }
+
+  private notifyObservers(event: 'endpointDidConnect' | 'endpointDidDisconnect'): void {
+    for (const observer of this.observers) {
+      try {
+        observer[event]?.();
+      } catch (error) {
+        this.logger?.error(`CitrixVDIAdapter: ${event} observer threw: ${error}`);
+      }
+    }
+  }
+
+  /**
+   * True when the UCSDK has the background effect calls of UCSDK 5.1 and the endpoint turns on
+   * its `backgroundeffects` feature.
+   */
+  get supportsBackgroundEffects(): boolean {
+    return this.backgroundEffectCalls() !== null;
+  }
+
+  /**
+   * Applies a background effect on the endpoint camera; null turns effects off. Rejects when
+   * `supportsBackgroundEffects` is false.
+   */
+  async setBackgroundEffect(effect: CitrixBackgroundEffect | null): Promise<void> {
+    const backgroundEffectCalls = this.backgroundEffectCalls();
+    if (backgroundEffectCalls === null) {
+      throw new Error('CitrixVDIAdapter: the endpoint has no background effects');
+    }
+    if (effect === null) {
+      await backgroundEffectCalls.disableVideoBackgroundEffect();
+    } else if (effect.type === 'blur') {
+      await backgroundEffectCalls.blurVideoBackground();
+    } else if (effect.type === 'colorReplacement') {
+      await backgroundEffectCalls.replaceVideoBackgroundWithColor(effect.color);
+    } else {
+      await backgroundEffectCalls.replaceVideoBackgroundWithImage(effect.url);
+    }
+  }
+
+  private backgroundEffectCalls(): Required<
+    Pick<
+      CitrixUCSDK,
+      | 'blurVideoBackground'
+      | 'replaceVideoBackgroundWithColor'
+      | 'replaceVideoBackgroundWithImage'
+      | 'disableVideoBackgroundEffect'
+    >
+  > | null {
+    const ucsdk = this.ucsdk;
+    const blurVideoBackground = ucsdk.blurVideoBackground;
+    const replaceVideoBackgroundWithColor = ucsdk.replaceVideoBackgroundWithColor;
+    const replaceVideoBackgroundWithImage = ucsdk.replaceVideoBackgroundWithImage;
+    const disableVideoBackgroundEffect = ucsdk.disableVideoBackgroundEffect;
+    if (
+      blurVideoBackground === undefined ||
+      replaceVideoBackgroundWithColor === undefined ||
+      replaceVideoBackgroundWithImage === undefined ||
+      disableVideoBackgroundEffect === undefined ||
+      !ucsdk.isFeatureOn('backgroundeffects')
+    ) {
+      return null;
+    }
+    return {
+      blurVideoBackground: () => blurVideoBackground.call(ucsdk),
+      replaceVideoBackgroundWithColor: (color: string) =>
+        replaceVideoBackgroundWithColor.call(ucsdk, color),
+      replaceVideoBackgroundWithImage: (url: string) =>
+        replaceVideoBackgroundWithImage.call(ucsdk, url),
+      disableVideoBackgroundEffect: () => disableVideoBackgroundEffect.call(ucsdk),
+    };
+  }
+
+  /**
    * Initializes the Bootstrap and the UCSDK, waits for the endpoint to connect, and returns
    * an adapter for it. Rejects if the window handle or the endpoint connection does not
    * arrive within `timeoutMs` each, or the endpoint cannot redirect WebRTC, so the
@@ -168,7 +254,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     if (!windowHandle) {
       throw new Error('CitrixVDIAdapter: the Bootstrap returned no window handle');
     }
-    // TODO: handle VDI disconnection and reconnection in a follow-up PR.
+    // TODO: keep a call's video across an endpoint disconnect and reconnect.
     const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
     // Assigned in the Promise executor below, which runs before the UCSDK can send an event.
     let onEndpointConnected: () => void;
@@ -181,6 +267,7 @@ export default class CitrixVDIAdapter implements VDIAdapter {
         logger?.warn(
           `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
         );
+        adapter.notifyObservers('endpointDidDisconnect');
         return;
       }
       if (event.event !== 'vdiClientConnected') {
@@ -213,6 +300,15 @@ export default class CitrixVDIAdapter implements VDIAdapter {
       ucsdk.removeVMEventCallback(onVMEvent);
       throw error;
     }
+    onEndpointConnected = () => {
+      if (!ucsdk.isFeatureOn('webrtc1.0') || !ucsdk.isFeatureOn('smart_sync')) {
+        logger?.warn(
+          'CitrixVDIAdapter: the endpoint reconnected without WebRTC redirection or Smart Sync'
+        );
+        return;
+      }
+      adapter.notifyObservers('endpointDidConnect');
+    };
     // Expected (WebRTC): leaving the page releases its media.
     // Actual (UCSDK): the endpoint keeps drawing the page's video over the next page.
     // Patch: remove the window's overlays and deinitialize the UCSDK when the page is hidden.
