@@ -102,6 +102,30 @@ export default class DefaultDeviceController
     return this.vdiAdapter?.mediaDevices ?? navigator.mediaDevices;
   }
 
+  private vdiSilentAudioContext: Pick<AudioContext, 'close'> | null = null;
+
+  private createEmptyAudioStream(): MediaStream {
+    if (this.vdiAdapter !== undefined) {
+      this.closeVDISilentAudioContext();
+      const context = this.vdiAdapter.createAudioContext?.() ?? null;
+      if (context !== null) {
+        this.vdiSilentAudioContext = context;
+        return context.createMediaStreamDestination().stream;
+      }
+    }
+    return DefaultDeviceController.createEmptyAudioDevice();
+  }
+
+  private closeVDISilentAudioContext(): void {
+    if (this.vdiAdapter === undefined || this.vdiSilentAudioContext === null) {
+      return;
+    }
+    this.vdiSilentAudioContext
+      .close()
+      .catch(e => this.logger.warn(`failed to close the silent audio context: ${e}`));
+    this.vdiSilentAudioContext = null;
+  }
+
   constructor(
     private logger: Logger,
     options?: {
@@ -696,6 +720,9 @@ export default class DefaultDeviceController
     // Just-in-case error handling.
     /* istanbul ignore if */
     if (!activeDevice) {
+      if (kind === 'audio') {
+        this.closeVDISilentAudioContext();
+      }
       return;
     }
 
@@ -724,6 +751,9 @@ export default class DefaultDeviceController
       delete activeDevice.trackMuteCallback;
       delete activeDevice.trackUnmuteCallback;
       delete this.activeDevices[kind];
+    }
+    if (kind === 'audio') {
+      this.closeVDISilentAudioContext();
     }
   }
 
@@ -1157,7 +1187,7 @@ export default class DefaultDeviceController
       );
       const stream = this.intrinsicDeviceAsMediaStream(device);
       if (kind === 'audio' && device === null) {
-        newDevice.stream = DefaultDeviceController.createEmptyAudioDevice() as MediaStream;
+        newDevice.stream = this.createEmptyAudioStream();
         newDevice.constraints = null;
       } else if (stream) {
         this.logger.info(`using media stream ${stream.id} for ${kind} device`);
@@ -1225,7 +1255,7 @@ export default class DefaultDeviceController
         if (kind === 'audio') {
           this.logger.info(`choosing null ${kind} device instead`);
           try {
-            newDevice.stream = DefaultDeviceController.createEmptyAudioDevice();
+            newDevice.stream = this.createEmptyAudioStream();
             newDevice.constraints = null;
             await this.handleNewInputDevice(kind, newDevice);
           } catch (error) {

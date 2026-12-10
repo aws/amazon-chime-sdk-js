@@ -8,6 +8,7 @@ import * as sinon from 'sinon';
 import NoOpLogger from '../../../src/logger/NoOpLogger';
 import CitrixBootstrap from '../../../src/vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from '../../../src/vdi/citrix/CitrixMediaDevices';
+import CitrixRTCPeerConnection from '../../../src/vdi/citrix/CitrixRTCPeerConnection';
 import CitrixUCSDK from '../../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
 import CitrixVMEvent from '../../../src/vdi/citrix/CitrixVMEvent';
@@ -35,6 +36,7 @@ describe('CitrixVDIAdapter', () => {
     expect(adapter.name).to.equal('CitrixVDIAdapter');
     expect(adapter.ucsdk).to.equal(ucsdk);
     expect(adapter.windowHandle).to.equal('0x1f');
+    expect(adapter.supportsEncodedTransforms).to.be.false;
   });
 
   it('opens and lists devices with CitrixMediaDevices', () => {
@@ -42,15 +44,76 @@ describe('CitrixVDIAdapter', () => {
     expect(adapter.mediaDevices).to.be.instanceOf(CitrixMediaDevices);
   });
 
-  it('creates the UCSDK peer connection', () => {
+  it('creates the UCSDK peer connection, wrapped', () => {
     const configuration = { iceServers: [] as RTCIceServer[] };
     const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
-    const peer = adapter.createPeerConnection(configuration);
-    expect(peer).to.be.instanceOf(FakePeerConnection);
-    expect((peer as unknown as FakePeerConnection).configuration).to.equal(configuration);
+    const peer = adapter.createPeerConnection(configuration) as CitrixRTCPeerConnection;
+    expect(peer).to.be.instanceOf(CitrixRTCPeerConnection);
+    expect(peer.inner).to.be.instanceOf(FakePeerConnection);
+    expect((peer.inner as unknown as FakePeerConnection).configuration).to.equal(configuration);
     expect(
-      new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }).createPeerConnection({})
+      (
+        new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }).createPeerConnection(
+          {}
+        ) as CitrixRTCPeerConnection
+      ).inner
     ).to.be.instanceOf(FakePeerConnection);
+  });
+
+  describe('createAudioContext', () => {
+    it('makes destinations on the endpoint Web Audio', () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      expect(adapter.createAudioContext().createMediaStreamDestination().stream).to.exist;
+      expect((ucsdk.createAudioContext as sinon.SinonStub).calledOnce).to.be.true;
+      expect((ucsdk.getUserMedia as sinon.SinonStub).called).to.be.false;
+    });
+
+    it('reports empty track settings until the endpoint sends them', () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const track = adapter
+        .createAudioContext()
+        .createMediaStreamDestination()
+        .stream.getTracks()[0];
+      expect(track.getSettings()).to.deep.equal({});
+    });
+
+    it('reports the track settings the endpoint sent', () => {
+      const settings = { deviceId: 'web-audio' };
+      (ucsdk.createAudioContext as sinon.SinonStub).returns({
+        createMediaStreamDestination: () => ({
+          stream: { getTracks: () => [{ getSettings: () => settings }] },
+        }),
+        close: sinon.stub().resolves(),
+      });
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const track = adapter
+        .createAudioContext()
+        .createMediaStreamDestination()
+        .stream.getTracks()[0];
+      expect(track.getSettings()).to.equal(settings);
+    });
+
+    it('closes the endpoint Web Audio', async () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      await adapter.createAudioContext().close();
+      const context = (ucsdk.createAudioContext as sinon.SinonStub).firstCall.returnValue;
+      expect(context.close.calledOnce).to.be.true;
+    });
+
+    it('returns null when the endpoint is disconnected', () => {
+      (ucsdk.createAudioContext as sinon.SinonStub).returns(undefined);
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      expect(adapter.createAudioContext()).to.be.null;
+    });
+
+    it('logs an error and returns null when the endpoint has no Web Audio', () => {
+      (ucsdk.createAudioContext as sinon.SinonStub).returns(null);
+      const logger = new NoOpLogger();
+      const error = sinon.spy(logger, 'error');
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger });
+      expect(adapter.createAudioContext()).to.be.null;
+      expect(error.calledOnce).to.be.true;
+    });
   });
 
   describe('elements', () => {
@@ -159,6 +222,15 @@ describe('CitrixVDIAdapter', () => {
         CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
       ).to.be.rejectedWith('does not support WebRTC redirection');
       expect((ucsdk.isFeatureOn as sinon.SinonStub).calledOnceWith('webrtc1.0')).to.be.true;
+    });
+
+    it('rejects when the endpoint has no Smart Sync', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      (ucsdk.isFeatureOn as sinon.SinonStub).withArgs('smart_sync').returns(false);
+      emitOnRegister({ event: 'vdiClientConnected' });
+      await expect(
+        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
+      ).to.be.rejectedWith('does not support Smart Sync');
     });
 
     it('rejects when the Bootstrap returns no window handle', async () => {

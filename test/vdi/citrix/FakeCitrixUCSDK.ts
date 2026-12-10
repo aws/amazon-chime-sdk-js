@@ -3,7 +3,7 @@
 
 import * as sinon from 'sinon';
 
-import CitrixUCSDK from '../../../src/vdi/citrix/CitrixUCSDK';
+import CitrixUCSDK, { CitrixPeerConnection } from '../../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
 
 export function citrixStream(): MediaStream {
@@ -61,7 +61,7 @@ export function makeUcsdk(devices: MediaDeviceInfo[] = []): CitrixUCSDK {
   const ucsdk: CitrixUCSDK = {
     CitrixPeerConnection: FakePeerConnection as unknown as new (
       configuration: RTCConfiguration
-    ) => RTCPeerConnection,
+    ) => CitrixPeerConnection,
     getUserMedia: sinon.stub().resolves(citrixStream()),
     enumerateDevices: sinon.stub().resolves(devices),
     initUCSDK: sinon.stub(),
@@ -79,6 +79,17 @@ export function makeUcsdk(devices: MediaDeviceInfo[] = []): CitrixUCSDK {
     disposeAudioElement: sinon.spy((element: HTMLAudioElement) =>
       disposeElement(element, 'remoteAudioElement')
     ),
+    createAudioContext: sinon.stub().callsFake(() => ({
+      createMediaStreamDestination: () => {
+        const track = {
+          kind: 'audio',
+          getSettings: (): MediaTrackSettings => undefined,
+          stop: sinon.stub(),
+        };
+        return { stream: { getTracks: () => [track] } as unknown as MediaStream };
+      },
+      close: sinon.stub().resolves(),
+    })),
   };
   return ucsdk;
 }

@@ -122,6 +122,15 @@ describe('DefaultMeetingSession', () => {
         );
       });
 
+      it('gives the adapter to the encoded transform worker manager', () => {
+        const adapter = makeCitrixAdapter();
+        const session = createSession(
+          adapter,
+          new DefaultDeviceController(new NoOpLogger(), { vdiAdapter: adapter })
+        );
+        expect(session['encodedTransformWorkerManager'].isEnabled()).to.be.false;
+      });
+
       it('does not check a device controller other than DefaultDeviceController', () => {
         expect(createSession(makeCitrixAdapter(), new NoOpDeviceController())).to.exist;
       });

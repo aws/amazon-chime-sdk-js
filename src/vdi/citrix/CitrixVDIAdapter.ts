@@ -4,6 +4,7 @@
 import Logger from '../../logger/Logger';
 import VDIAdapter from '../VDIAdapter';
 import CitrixMediaDevices from './CitrixMediaDevices';
+import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
 import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
@@ -14,6 +15,8 @@ import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
  */
 export default class CitrixVDIAdapter implements VDIAdapter {
   readonly name = 'CitrixVDIAdapter';
+  // The endpoint encodes and decodes, so there are no frames in the browser to transform.
+  readonly supportsEncodedTransforms = false;
   readonly ucsdk: CitrixUCSDK;
   readonly windowHandle: string;
   readonly logger?: Logger;
@@ -28,7 +31,36 @@ export default class CitrixVDIAdapter implements VDIAdapter {
 
   createPeerConnection(configuration: RTCConfiguration): RTCPeerConnection {
     this.logger?.info('CitrixVDIAdapter: peer connection is redirected');
-    return new this.ucsdk.CitrixPeerConnection(configuration);
+    return new CitrixRTCPeerConnection(new this.ucsdk.CitrixPeerConnection(configuration), this);
+  }
+
+  // Expected (WebRTC): with no microphone, the SDK sends a silent track made with browser Web
+  // Audio.
+  // Actual (UCSDK): it only accepts its own tracks, so the browser track fails the join.
+  // Patch: give the SDK the endpoint's Web Audio instead.
+  createAudioContext(): Pick<AudioContext, 'createMediaStreamDestination' | 'close'> | null {
+    const context = this.ucsdk.createAudioContext() ?? null;
+    if (context === null) {
+      this.logger?.error(
+        'CitrixVDIAdapter: the endpoint has no Web Audio (share system audio), so a meeting ' +
+          'joined without a microphone fails'
+      );
+      return null;
+    }
+    return {
+      createMediaStreamDestination: (): MediaStreamAudioDestinationNode => {
+        const destination = context.createMediaStreamDestination();
+        // Expected (WebRTC): getSettings always returns an object; the SDK reads deviceId from it.
+        // Actual (UCSDK): it returns undefined until the endpoint sends the settings.
+        // Patch: return an empty object until then.
+        destination.stream.getTracks().forEach(track => {
+          const getSettings = track.getSettings.bind(track);
+          track.getSettings = (): MediaTrackSettings => getSettings() ?? {};
+        });
+        return destination;
+      },
+      close: (): Promise<void> => context.close(),
+    };
   }
 
   // The endpoint draws redirected video over the browser window and plays
@@ -92,10 +124,12 @@ export default class CitrixVDIAdapter implements VDIAdapter {
         logger?.info(
           `CitrixVDIAdapter: endpoint connected, version ${JSON.stringify(event.version)}`
         );
-        if (ucsdk.isFeatureOn('webrtc1.0')) {
-          resolve();
-        } else {
+        if (!ucsdk.isFeatureOn('webrtc1.0')) {
           reject(new Error('CitrixVDIAdapter: the endpoint does not support WebRTC redirection'));
+        } else if (!ucsdk.isFeatureOn('smart_sync')) {
+          reject(new Error('CitrixVDIAdapter: the endpoint does not support Smart Sync'));
+        } else {
+          resolve();
         }
       });
     });

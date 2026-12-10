@@ -45,6 +45,19 @@ describe('DefaultEncodedTransformWorkerManager', () => {
       expect(newManager.isEnabled()).to.be.true;
     });
 
+    it('is disabled for a VDI adapter without encoded transforms', () => {
+      const newManager = new DefaultEncodedTransformWorkerManager(logger, {
+        name: 'Endpoint',
+        supportsEncodedTransforms: false,
+      });
+      expect(newManager.isEnabled()).to.be.false;
+    });
+
+    it('is enabled for a VDI adapter that does not say', () => {
+      const newManager = new DefaultEncodedTransformWorkerManager(logger, { name: 'Endpoint' });
+      expect(newManager.isEnabled()).to.be.true;
+    });
+
     it('is disabled when neither API is supported', () => {
       // @ts-ignore
       delete window.RTCRtpScriptTransform;
