@@ -57,6 +57,7 @@ import CheckNetworkTCPConnectivityFeedback from './meetingreadinesschecker/Check
 import CheckNetworkUDPConnectivityFeedback from './meetingreadinesschecker/CheckNetworkUDPConnectivityFeedback';
 import CheckVideoConnectivityFeedback from './meetingreadinesschecker/CheckVideoConnectivityFeedback';
 import CheckVideoInputFeedback from './meetingreadinesschecker/CheckVideoInputFeedback';
+import CitrixBackgroundEffect from './vdi/citrix/CitrixBackgroundEffect';
 import CitrixBootstrap from './vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from './vdi/citrix/CitrixMediaDevices';
 import CitrixStreamConstraints from './vdi/citrix/CitrixStreamConstraints';
@@ -305,6 +306,7 @@ import TypeError from './devicecontroller/TypeError';
 import UnusableAudioWarningConnectionHealthPolicy from './connectionhealthpolicy/UnusableAudioWarningConnectionHealthPolicy';
 import UserAgentParser from './useragentparser/UserAgentParser';
 import VDIAdapter from './vdi/VDIAdapter';
+import VDIAdapterObserver from './vdi/VDIAdapterObserver';
 import Versioning from './versioning/Versioning';
 import VideoAdaptiveProbePolicy from './videodownlinkbandwidthpolicy/VideoAdaptiveProbePolicy';
 import VideoCaptureAndEncodeParameter from './videocaptureandencodeparameter/VideoCaptureAndEncodeParameter';
@@ -447,6 +449,7 @@ export {
   CheckNetworkUDPConnectivityFeedback,
   CheckVideoConnectivityFeedback,
   CheckVideoInputFeedback,
+  CitrixBackgroundEffect,
   CitrixBootstrap,
   CitrixMediaDevices,
   CitrixStreamConstraints,
@@ -710,6 +713,7 @@ export {
   UnusableAudioWarningConnectionHealthPolicy,
   UserAgentParser,
   VDIAdapter,
+  VDIAdapterObserver,
   Versioning,
   VideoAdaptiveProbePolicy,
   VideoCaptureAndEncodeParameter,
