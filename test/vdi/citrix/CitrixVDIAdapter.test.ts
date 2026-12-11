@@ -6,9 +6,11 @@ import chaiAsPromised from 'chai-as-promised';
 import * as sinon from 'sinon';
 
 import NoOpLogger from '../../../src/logger/NoOpLogger';
+import VideoCodecCapability from '../../../src/sdp/VideoCodecCapability';
 import CitrixBootstrap from '../../../src/vdi/citrix/CitrixBootstrap';
 import CitrixMediaDevices from '../../../src/vdi/citrix/CitrixMediaDevices';
 import CitrixRTCPeerConnection from '../../../src/vdi/citrix/CitrixRTCPeerConnection';
+import CitrixStreamConstraints from '../../../src/vdi/citrix/CitrixStreamConstraints';
 import CitrixUCSDK from '../../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
 import CitrixVMEvent from '../../../src/vdi/citrix/CitrixVMEvent';
@@ -116,6 +118,35 @@ describe('CitrixVDIAdapter', () => {
     });
   });
 
+  describe('stream constraints', () => {
+    it('are null until the endpoint reports them', () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      expect(adapter.streamConstraints).to.be.null;
+    });
+
+    it('keep only the constraint fields', () => {
+      const adapter = new CitrixVDIAdapter({
+        ucsdk,
+        windowHandle: '0x1f',
+        logger: new NoOpLogger(),
+      });
+      // @ts-ignore
+      adapter.setStreamConstraints({
+        event: 'vdiStreamConstraintsChanged',
+        maxParticipantResolutions: { 1: 720, more: 360 },
+        maxIncomingStreams: 4,
+        maxOutgoingResolution: 720,
+        maxSimulcastLayers: 0,
+      } as unknown as CitrixStreamConstraints);
+      expect(adapter.streamConstraints).to.deep.equal({
+        maxParticipantResolutions: { 1: 720, more: 360 },
+        maxIncomingStreams: 4,
+        maxOutgoingResolution: 720,
+        maxSimulcastLayers: 0,
+      });
+    });
+  });
+
   describe('elements', () => {
     let adapter: CitrixVDIAdapter;
 
@@ -136,11 +167,98 @@ describe('CitrixVDIAdapter', () => {
           .true;
       });
 
+      it('lets the UCSDK add the title bar height before it maps an element', () => {
+        adapter.bindVideoElement(element);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.calledOnceWith(0, 0, '0x1f', true)).to.be.true;
+        expect(setOffset.calledBefore(ucsdk.mapVideoElement as sinon.SinonSpy)).to.be.true;
+      });
+
       it('disposes an element with the window handle', () => {
         adapter.bindVideoElement(element);
         adapter.unbindVideoElement(element);
         expect((ucsdk.disposeVideoElement as sinon.SinonSpy).calledOnceWith(element, '0x1f')).to.be
           .true;
+      });
+
+      describe('scrolls', () => {
+        let doc: {
+          addEventListener: sinon.SinonSpy;
+          removeEventListener: sinon.SinonSpy;
+          defaultView: { dispatchEvent: sinon.SinonSpy };
+        };
+        const videoIn = (ownerDocument: unknown): HTMLVideoElement =>
+          ({ ownerDocument }) as unknown as HTMLVideoElement;
+        // A scroll target that contains only the given elements.
+        const scrollOf = (...contained: unknown[]): Event =>
+          ({
+            target: { contains: (node: unknown) => contained.includes(node) },
+          }) as unknown as Event;
+
+        beforeEach(() => {
+          doc = {
+            addEventListener: sinon.spy(),
+            removeEventListener: sinon.spy(),
+            defaultView: { dispatchEvent: sinon.spy() },
+          };
+        });
+
+        it('passes a scroll of an element that contains the video on to the window', () => {
+          const video = videoIn(doc);
+          adapter.bindVideoElement(video);
+          expect(doc.addEventListener.calledOnce).to.be.true;
+          const [type, forward, capture] = doc.addEventListener.firstCall.args;
+          expect(type).to.equal('scroll');
+          expect(capture).to.be.true;
+          forward(scrollOf(video));
+          expect(doc.defaultView.dispatchEvent.calledOnce).to.be.true;
+          expect(doc.defaultView.dispatchEvent.firstCall.args[0].type).to.equal('scroll');
+        });
+
+        it('ignores a scroll of an element that does not contain the video', () => {
+          adapter.bindVideoElement(videoIn(doc));
+          doc.addEventListener.firstCall.args[1](scrollOf());
+          expect(doc.defaultView.dispatchEvent.called).to.be.false;
+        });
+
+        it('does not repeat a document scroll, which already reaches the window', () => {
+          adapter.bindVideoElement(videoIn(doc));
+          doc.addEventListener.firstCall.args[1]({ target: doc } as unknown as Event);
+          expect(doc.defaultView.dispatchEvent.called).to.be.false;
+        });
+
+        it('listens once per element and stops when it is disposed', () => {
+          const video = videoIn(doc);
+          adapter.bindVideoElement(video);
+          adapter.bindVideoElement(video);
+          expect(doc.addEventListener.calledOnce).to.be.true;
+          adapter.unbindVideoElement(video);
+          adapter.unbindVideoElement(video);
+          expect(
+            doc.removeEventListener.calledOnceWith(
+              'scroll',
+              doc.addEventListener.firstCall.args[1],
+              true
+            )
+          ).to.be.true;
+        });
+
+        it('stops listening on the document it was bound in after the element moves', () => {
+          const video = videoIn(doc);
+          adapter.bindVideoElement(video);
+          (video as unknown as { ownerDocument: unknown }).ownerDocument = { defaultView: null };
+          adapter.unbindVideoElement(video);
+          expect(doc.removeEventListener.calledOnce).to.be.true;
+        });
+
+        it('skips an element with no document or window', () => {
+          const noWindow = { addEventListener: sinon.spy(), defaultView: null as null };
+          adapter.bindVideoElement(videoIn(undefined));
+          adapter.bindVideoElement(videoIn(noWindow));
+          adapter.unbindVideoElement(videoIn(doc));
+          expect(noWindow.addEventListener.called).to.be.false;
+          expect(doc.removeEventListener.called).to.be.false;
+        });
       });
     });
 
@@ -168,8 +286,26 @@ describe('CitrixVDIAdapter', () => {
     });
   });
 
+  it('sends H.264 Constrained Baseline', () => {
+    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    expect(adapter.getVideoSendCodecPreferences()).to.deep.equal([
+      VideoCodecCapability.h264ConstrainedBaselineProfile(),
+    ]);
+  });
+
   describe('connect', () => {
     let bootstrap: CitrixBootstrap;
+    let addEventListener: sinon.SinonStub;
+
+    beforeEach(() => {
+      addEventListener = sinon.stub();
+      window.addEventListener = addEventListener;
+    });
+
+    afterEach(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      delete (window as any).addEventListener;
+    });
 
     function makeBootstrap(handle: Promise<string>, initialized = false): CitrixBootstrap {
       return {
@@ -205,6 +341,68 @@ describe('CitrixVDIAdapter', () => {
         )
       ).to.be.true;
       expect(adapter.windowHandle).to.equal('0x2a');
+    });
+
+    it('removes the overlays and deinitializes the UCSDK once the page is hidden', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      emitOnRegister({ event: 'vdiClientConnected' });
+      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      expect(addEventListener.calledOnce).to.be.true;
+      const [type, listener, options] = addEventListener.firstCall.args;
+      expect(type).to.equal('pagehide');
+      expect(options).to.deep.equal({ once: true });
+      expect((ucsdk.onWindowClose as sinon.SinonStub).called).to.be.false;
+
+      listener();
+      expect((ucsdk.onWindowClose as sinon.SinonStub).calledOnceWith('0x2a')).to.be.true;
+      expect((ucsdk.deinitUCSDK as sinon.SinonStub).calledOnce).to.be.true;
+      expect(
+        (ucsdk.deinitUCSDK as sinon.SinonStub).calledAfter(ucsdk.onWindowClose as sinon.SinonStub)
+      ).to.be.true;
+    });
+
+    it('logs when the page is hidden', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const logger = new NoOpLogger();
+      const info = sinon.spy(logger, 'info');
+      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', logger });
+      addEventListener.firstCall.args[1]();
+      expect(info.calledWith('CitrixVDIAdapter: page hidden, releasing the endpoint')).to.be.true;
+    });
+
+    it('does not listen for pagehide when the endpoint does not connect', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      (ucsdk.isFeatureOn as sinon.SinonStub).returns(false);
+      emitOnRegister({ event: 'vdiClientConnected' });
+      await expect(CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })).to.be.rejected;
+      expect(addEventListener.called).to.be.false;
+    });
+
+    it('records the stream constraints sent before and after the endpoint connects', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      let callback: (event: CitrixVMEvent) => void;
+      (ucsdk.setVMEventCallback as sinon.SinonStub).callsFake(
+        (registered: (event: CitrixVMEvent) => void) => {
+          callback = registered;
+          setTimeout(() => {
+            callback({ event: 'vdiStreamConstraintsChanged', maxOutgoingResolution: 720 });
+            callback({ event: 'vdiClientConnected' });
+          }, 0);
+        }
+      );
+      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      expect(adapter.streamConstraints.maxOutgoingResolution).to.equal(720);
+
+      callback({ event: 'vdiStreamConstraintsChanged', maxOutgoingResolution: 360 });
+      expect(adapter.streamConstraints.maxOutgoingResolution).to.equal(360);
+    });
+
+    it('has no stream constraints when the endpoint sent none', async () => {
+      bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      expect(adapter.streamConstraints).to.be.null;
     });
 
     it('does not initialize a Bootstrap that is already initialized', async () => {

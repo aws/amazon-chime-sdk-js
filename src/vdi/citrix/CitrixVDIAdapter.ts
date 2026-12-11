@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Logger from '../../logger/Logger';
+import VideoCodecCapability from '../../sdp/VideoCodecCapability';
 import VDIAdapter from '../VDIAdapter';
 import CitrixMediaDevices from './CitrixMediaDevices';
 import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
+import CitrixStreamConstraints from './CitrixStreamConstraints';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
 import CitrixVDIAdapterOptions from './CitrixVDIAdapterOptions';
@@ -21,12 +23,30 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly windowHandle: string;
   readonly logger?: Logger;
   readonly mediaDevices: CitrixMediaDevices;
+  private constraints: CitrixStreamConstraints | null = null;
+  private readonly stopScrollForwarding = new Map<HTMLVideoElement, () => void>();
 
+  // TODO: an adapter constructed without connect() does not remove its video overlays on pagehide.
   constructor(options: CitrixVDIAdapterOptions) {
     this.ucsdk = options.ucsdk;
     this.windowHandle = options.windowHandle;
     this.logger = options.logger;
     this.mediaDevices = new CitrixMediaDevices(this);
+  }
+
+  /** The latest constraints the endpoint reported, or null before the first report. */
+  get streamConstraints(): CitrixStreamConstraints | null {
+    return this.constraints;
+  }
+
+  private setStreamConstraints(constraints: CitrixStreamConstraints): void {
+    this.constraints = {
+      maxParticipantResolutions: constraints.maxParticipantResolutions,
+      maxIncomingStreams: constraints.maxIncomingStreams,
+      maxOutgoingResolution: constraints.maxOutgoingResolution,
+      maxSimulcastLayers: constraints.maxSimulcastLayers,
+    };
+    this.logger?.info(`CitrixVDIAdapter: stream constraints ${JSON.stringify(this.constraints)}`);
   }
 
   createPeerConnection(configuration: RTCConfiguration): RTCPeerConnection {
@@ -67,11 +87,46 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   // redirected audio itself, so the UCSDK maps the elements the application binds.
   // The UCSDK skips an element it already maps.
   bindVideoElement(element: HTMLVideoElement): void {
+    this.ucsdk.setClientAreaOffset(0, 0, this.windowHandle, true);
     this.ucsdk.mapVideoElement(element, this.windowHandle);
+    this.forwardScrolls(element);
   }
 
   unbindVideoElement(element: HTMLVideoElement): void {
     this.ucsdk.disposeVideoElement(element, this.windowHandle);
+    this.stopForwardingScrolls(element);
+  }
+
+  // Expected: the endpoint moves the video when anything that contains it scrolls.
+  // Actual (UCSDK): it updates positions on window scroll, wheel, navigation keys, resize and
+  //   DOM changes. An element scrolled by its scroll bar or by code triggers none of these, and a
+  //   wheel scroll updates before the scroll ends, so the endpoint draws at the old position and
+  //   the video looks black.
+  // Patch: pass scrolls of elements that contain the video on to the window.
+  // TODO: remove once the UCSDK listens for element scrolls.
+  // TODO: forward once per scroll when several videos share a scrolling container.
+  private forwardScrolls(element: HTMLVideoElement): void {
+    const doc = element.ownerDocument;
+    const view = doc?.defaultView ?? null;
+    if (view === null || this.stopScrollForwarding.has(element)) {
+      return;
+    }
+    const forward = (event: Event): void => {
+      if (event.target !== doc && (event.target as Node).contains(element)) {
+        view.dispatchEvent(new Event('scroll'));
+      }
+    };
+    doc.addEventListener('scroll', forward, true);
+    this.stopScrollForwarding.set(element, () => doc.removeEventListener('scroll', forward, true));
+  }
+
+  private stopForwardingScrolls(element: HTMLVideoElement): void {
+    const stop = this.stopScrollForwarding.get(element);
+    if (stop === undefined) {
+      return;
+    }
+    stop();
+    this.stopScrollForwarding.delete(element);
   }
 
   bindAudioElement(element: HTMLAudioElement): void {
@@ -87,11 +142,16 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     return 'default';
   }
 
+  getVideoSendCodecPreferences(): VideoCodecCapability[] {
+    return [VideoCodecCapability.h264ConstrainedBaselineProfile()];
+  }
+
   /**
    * Initializes the Bootstrap and the UCSDK, waits for the endpoint to connect, and returns
    * an adapter for it. Rejects if the window handle or the endpoint connection does not
    * arrive within `timeoutMs` each, or the endpoint cannot redirect WebRTC, so the
-   * application can join without one instead.
+   * application can join without one instead. When the page is hidden, it removes the
+   * window's video overlays and deinitializes the UCSDK.
    *
    * This registers the UCSDK VM event callback, which holds a single listener. When another
    * component on the page already initialized the UCSDK, such as a Citrix softphone,
@@ -109,8 +169,15 @@ export default class CitrixVDIAdapter implements VDIAdapter {
       throw new Error('CitrixVDIAdapter: the Bootstrap returned no window handle');
     }
     // TODO: handle VDI disconnection and reconnection in a follow-up PR.
+    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
     const connected = new Promise<void>((resolve, reject) => {
+      // TODO: add a listener instead once the UCSDK supports more than one VM event callback, so
+      // an adapter sharing the UCSDK with another component also gets the stream constraints.
       ucsdk.setVMEventCallback(event => {
+        if (event.event === 'vdiStreamConstraintsChanged') {
+          adapter.setStreamConstraints(event as CitrixStreamConstraints);
+          return;
+        }
         if (event.event === 'vdiClientDisconnected') {
           logger?.warn(
             `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
@@ -135,7 +202,20 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     });
     ucsdk.initUCSDK(vendor);
     await withTimeout(connected, timeoutMs, 'endpoint connection');
-    return new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
+    // Expected (WebRTC): leaving the page releases its media.
+    // Actual (UCSDK): the endpoint keeps drawing the page's video over the next page.
+    // Patch: remove the window's overlays and deinitialize the UCSDK when the page is hidden.
+    // TODO: a page restored from the back/forward cache needs connect() again.
+    window.addEventListener(
+      'pagehide',
+      () => {
+        logger?.info('CitrixVDIAdapter: page hidden, releasing the endpoint');
+        ucsdk.onWindowClose(windowHandle);
+        ucsdk.deinitUCSDK();
+      },
+      { once: true }
+    );
+    return adapter;
   }
 }
 

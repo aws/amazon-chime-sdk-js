@@ -64,7 +64,7 @@ export default class DefaultMeetingSession implements MeetingSession, Destroyabl
       configuration.vdiAdapter
     );
 
-    this.audioVideoController = new DefaultAudioVideoController(
+    const audioVideoController = new DefaultAudioVideoController(
       this._configuration,
       this._logger,
       new DefaultWebSocketAdapter(this._logger),
@@ -80,6 +80,11 @@ export default class DefaultMeetingSession implements MeetingSession, Destroyabl
       this.eventController,
       this.encodedTransformWorkerManager
     );
+    const vdiAdapter = configuration.vdiAdapter;
+    if (vdiAdapter !== undefined && vdiAdapter.getVideoSendCodecPreferences !== undefined) {
+      audioVideoController.setVideoCodecSendPreferences(vdiAdapter.getVideoSendCodecPreferences());
+    }
+    this.audioVideoController = audioVideoController;
     this._deviceController = deviceController;
     this.logger.info(`MeetingFeatures: ${JSON.stringify(configuration.meetingFeatures)}`);
     this.contentShareEncodedTransformWorkerManager = new DefaultEncodedTransformWorkerManager(
