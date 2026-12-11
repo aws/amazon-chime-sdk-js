@@ -28,6 +28,8 @@ const ignoredTypes = [
   'CitrixRTCPeerConnection',
   'CitrixRTCRtpSender',
   'CitrixRTCRtpTransceiver',
+  // The private CitrixVDIAdapter constructor's options.
+  'CitrixVDIAdapterOptions',
 
   // These are @internal Voice Focus types.
   'VoiceFocusTransformDeviceDelegate',

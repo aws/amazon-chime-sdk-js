@@ -11,7 +11,7 @@ import CitrixRTCRtpSender from '../../../src/vdi/citrix/CitrixRTCRtpSender';
 import CitrixRTCRtpTransceiver from '../../../src/vdi/citrix/CitrixRTCRtpTransceiver';
 import CitrixUCSDK, { CitrixPeerConnection } from '../../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
-import { makeUcsdk } from './FakeCitrixUCSDK';
+import { makeUcsdk, newCitrixAdapter } from './FakeCitrixUCSDK';
 
 // A UCSDK transceiver: reports `mid` through a getter and has its own sender and receiver.
 class FakeTransceiver {
@@ -33,7 +33,7 @@ describe('CitrixRTCPeerConnection', () => {
 
   beforeEach(() => {
     ucsdk = makeUcsdk();
-    adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
+    adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
   });
 
   // A UCSDK connection whose getTransceivers() returns `listed`; addTransceiver returns `added`.
@@ -218,7 +218,7 @@ describe('CitrixRTCPeerConnection', () => {
       const inner = { restartIce: (): Promise<void> => Promise.reject(new Error('restart')) };
       const peer = new CitrixRTCPeerConnection(
         inner as unknown as CitrixPeerConnection,
-        new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' })
+        newCitrixAdapter({ ucsdk, windowHandle: '0x1f' })
       );
       peer.restartIce();
       await new Promise(resolve => setTimeout(resolve, 0));

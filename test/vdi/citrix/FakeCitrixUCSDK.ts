@@ -5,6 +5,7 @@ import * as sinon from 'sinon';
 
 import CitrixUCSDK, { CitrixPeerConnection } from '../../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
+import CitrixVDIAdapterOptions from '../../../src/vdi/citrix/CitrixVDIAdapterOptions';
 
 export function citrixStream(): MediaStream {
   const track = { kind: 'audio', enabled: true };
@@ -98,6 +99,14 @@ export function makeUcsdk(devices: MediaDeviceInfo[] = []): CitrixUCSDK {
   return ucsdk;
 }
 
+// The constructor is private: applications get an adapter only from a connect call.
+export function newCitrixAdapter(options: CitrixVDIAdapterOptions): CitrixVDIAdapter {
+  const Adapter = CitrixVDIAdapter as unknown as new (
+    options: CitrixVDIAdapterOptions
+  ) => CitrixVDIAdapter;
+  return new Adapter(options);
+}
+
 export function makeCitrixAdapter(ucsdk: CitrixUCSDK = makeUcsdk()): CitrixVDIAdapter {
-  return new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+  return newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
 }

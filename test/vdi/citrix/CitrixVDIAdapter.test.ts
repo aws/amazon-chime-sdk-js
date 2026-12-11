@@ -16,7 +16,7 @@ import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
 import CitrixVMEvent from '../../../src/vdi/citrix/CitrixVMEvent';
 import DOMMockBehavior from '../../dommock/DOMMockBehavior';
 import DOMMockBuilder from '../../dommock/DOMMockBuilder';
-import { FakePeerConnection, makeUcsdk } from './FakeCitrixUCSDK';
+import { FakePeerConnection, makeUcsdk, newCitrixAdapter } from './FakeCitrixUCSDK';
 
 describe('CitrixVDIAdapter', () => {
   const expect: Chai.ExpectStatic = chai.expect;
@@ -34,7 +34,7 @@ describe('CitrixVDIAdapter', () => {
   });
 
   it('holds the UCSDK and window handle it was given', () => {
-    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
     expect(adapter.name).to.equal('CitrixVDIAdapter');
     expect(adapter.ucsdk).to.equal(ucsdk);
     expect(adapter.windowHandle).to.equal('0x1f');
@@ -42,20 +42,20 @@ describe('CitrixVDIAdapter', () => {
   });
 
   it('opens and lists devices with CitrixMediaDevices', () => {
-    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
     expect(adapter.mediaDevices).to.be.instanceOf(CitrixMediaDevices);
   });
 
   it('creates the UCSDK peer connection, wrapped', () => {
     const configuration = { iceServers: [] as RTCIceServer[] };
-    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
+    const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
     const peer = adapter.createPeerConnection(configuration) as CitrixRTCPeerConnection;
     expect(peer).to.be.instanceOf(CitrixRTCPeerConnection);
     expect(peer.inner).to.be.instanceOf(FakePeerConnection);
     expect((peer.inner as unknown as FakePeerConnection).configuration).to.equal(configuration);
     expect(
       (
-        new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }).createPeerConnection(
+        newCitrixAdapter({ ucsdk, windowHandle: '0x1f' }).createPeerConnection(
           {}
         ) as CitrixRTCPeerConnection
       ).inner
@@ -64,14 +64,14 @@ describe('CitrixVDIAdapter', () => {
 
   describe('createAudioContext', () => {
     it('makes destinations on the endpoint Web Audio', () => {
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       expect(adapter.createAudioContext().createMediaStreamDestination().stream).to.exist;
       expect((ucsdk.createAudioContext as sinon.SinonStub).calledOnce).to.be.true;
       expect((ucsdk.getUserMedia as sinon.SinonStub).called).to.be.false;
     });
 
     it('reports empty track settings until the endpoint sends them', () => {
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       const track = adapter
         .createAudioContext()
         .createMediaStreamDestination()
@@ -87,7 +87,7 @@ describe('CitrixVDIAdapter', () => {
         }),
         close: sinon.stub().resolves(),
       });
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       const track = adapter
         .createAudioContext()
         .createMediaStreamDestination()
@@ -96,7 +96,7 @@ describe('CitrixVDIAdapter', () => {
     });
 
     it('closes the endpoint Web Audio', async () => {
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       await adapter.createAudioContext().close();
       const context = (ucsdk.createAudioContext as sinon.SinonStub).firstCall.returnValue;
       expect(context.close.calledOnce).to.be.true;
@@ -104,7 +104,7 @@ describe('CitrixVDIAdapter', () => {
 
     it('returns null when the endpoint is disconnected', () => {
       (ucsdk.createAudioContext as sinon.SinonStub).returns(undefined);
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       expect(adapter.createAudioContext()).to.be.null;
     });
 
@@ -112,7 +112,7 @@ describe('CitrixVDIAdapter', () => {
       (ucsdk.createAudioContext as sinon.SinonStub).returns(null);
       const logger = new NoOpLogger();
       const error = sinon.spy(logger, 'error');
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f', logger });
       expect(adapter.createAudioContext()).to.be.null;
       expect(error.calledOnce).to.be.true;
     });
@@ -120,12 +120,12 @@ describe('CitrixVDIAdapter', () => {
 
   describe('stream constraints', () => {
     it('are null until the endpoint reports them', () => {
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       expect(adapter.streamConstraints).to.be.null;
     });
 
     it('keep only the constraint fields', () => {
-      const adapter = new CitrixVDIAdapter({
+      const adapter = newCitrixAdapter({
         ucsdk,
         windowHandle: '0x1f',
         logger: new NoOpLogger(),
@@ -151,7 +151,7 @@ describe('CitrixVDIAdapter', () => {
     let adapter: CitrixVDIAdapter;
 
     beforeEach(() => {
-      adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
     });
 
     describe('video elements', () => {
@@ -172,6 +172,57 @@ describe('CitrixVDIAdapter', () => {
         const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
         expect(setOffset.calledOnceWith(0, 0, '0x1f', true)).to.be.true;
         expect(setOffset.calledBefore(ucsdk.mapVideoElement as sinon.SinonSpy)).to.be.true;
+      });
+
+      it('uses the client area offset it was given, without the UCSDK title bar', () => {
+        adapter = newCitrixAdapter({
+          ucsdk,
+          windowHandle: '0x1f',
+          clientAreaOffset: { x: 18, y: 260 },
+        });
+        adapter.bindVideoElement(element);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.calledOnceWith(18, 260, '0x1f', false)).to.be.true;
+        expect(setOffset.calledBefore(ucsdk.mapVideoElement as sinon.SinonSpy)).to.be.true;
+      });
+
+      it('applies a new client area offset to bound video and places it again', () => {
+        const view = { dispatchEvent: sinon.spy() };
+        const video = {
+          ownerDocument: { addEventListener: sinon.spy(), defaultView: view },
+        } as unknown as HTMLVideoElement;
+        adapter.bindVideoElement(video);
+        adapter.setClientAreaOffset(5, 90);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.lastCall.args).to.deep.equal([5, 90, '0x1f', false]);
+        expect(view.dispatchEvent.calledOnce).to.be.true;
+        expect(view.dispatchEvent.firstCall.args[0].type).to.equal('scroll');
+      });
+
+      it('applies a new client area offset to video outside a document', () => {
+        adapter.bindVideoElement({ ownerDocument: null } as unknown as HTMLVideoElement);
+        adapter.setClientAreaOffset(5, 90);
+        expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).lastCall.args).to.deep.equal([
+          5,
+          90,
+          '0x1f',
+          false,
+        ]);
+      });
+
+      it('keeps a new client area offset for the next bound video', () => {
+        adapter.setClientAreaOffset(5, 90);
+        const setOffset = ucsdk.setClientAreaOffset as sinon.SinonSpy;
+        expect(setOffset.called).to.be.false;
+        adapter.bindVideoElement(element);
+        expect(setOffset.calledOnceWith(5, 90, '0x1f', false)).to.be.true;
+      });
+
+      it('does not apply a new client area offset once video is unbound', () => {
+        adapter.bindVideoElement(element);
+        adapter.unbindVideoElement(element);
+        adapter.setClientAreaOffset(5, 90);
+        expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).calledOnce).to.be.true;
       });
 
       it('disposes an element with the window handle', () => {
@@ -287,7 +338,7 @@ describe('CitrixVDIAdapter', () => {
   });
 
   it('sends H.264 Constrained Baseline', () => {
-    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
     expect(adapter.getVideoSendCodecPreferences()).to.deep.equal([
       VideoCodecCapability.h264ConstrainedBaselineProfile(),
     ]);
@@ -296,11 +347,14 @@ describe('CitrixVDIAdapter', () => {
   describe('connect', () => {
     let bootstrap: CitrixBootstrap;
     let addEventListener: sinon.SinonStub;
+    let removeEventListener: sinon.SinonStub;
     let isEndpointConnected: boolean;
 
     beforeEach(() => {
       addEventListener = sinon.stub();
       window.addEventListener = addEventListener;
+      removeEventListener = sinon.stub();
+      window.removeEventListener = removeEventListener;
       // Like the UCSDK: isFeatureOn answers false while the endpoint is disconnected.
       isEndpointConnected = false;
       (ucsdk.isFeatureOn as sinon.SinonStub).callsFake(() => isEndpointConnected);
@@ -318,6 +372,8 @@ describe('CitrixVDIAdapter', () => {
     afterEach(() => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       delete (window as any).addEventListener;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      delete (window as any).removeEventListener;
     });
 
     function makeBootstrap(handle: Promise<string>, initialized = false): CitrixBootstrap {
@@ -340,7 +396,7 @@ describe('CitrixVDIAdapter', () => {
     it('initializes the Bootstrap and the UCSDK and resolves once the endpoint connects', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       emitOnRegister({ event: 'vdiClientDisconnected' }, { event: 'vdiClientConnected' });
-      const adapter = await CitrixVDIAdapter.connect({
+      const adapter = await CitrixVDIAdapter.connectWithBootstrap({
         ucsdk,
         bootstrap,
         vendor: 'Vendor',
@@ -360,7 +416,7 @@ describe('CitrixVDIAdapter', () => {
     it('removes the overlays and deinitializes the UCSDK once the page is hidden', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       emitOnRegister({ event: 'vdiClientConnected' });
-      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      await CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor' });
       expect(addEventListener.calledOnce).to.be.true;
       const [type, listener, options] = addEventListener.firstCall.args;
       expect(type).to.equal('pagehide');
@@ -380,7 +436,7 @@ describe('CitrixVDIAdapter', () => {
       emitOnRegister({ event: 'vdiClientConnected' });
       const logger = new NoOpLogger();
       const info = sinon.spy(logger, 'info');
-      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', logger });
+      await CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', logger });
       addEventListener.firstCall.args[1]();
       expect(info.calledWith('CitrixVDIAdapter: page hidden, releasing the endpoint')).to.be.true;
     });
@@ -389,7 +445,8 @@ describe('CitrixVDIAdapter', () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       (ucsdk.isFeatureOn as sinon.SinonStub).returns(false);
       emitOnRegister({ event: 'vdiClientConnected' });
-      await expect(CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })).to.be.rejected;
+      await expect(CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor' })).to
+        .be.rejected;
       expect(addEventListener.called).to.be.false;
     });
 
@@ -408,7 +465,11 @@ describe('CitrixVDIAdapter', () => {
           }, 0);
         }
       );
-      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      const adapter = await CitrixVDIAdapter.connectWithBootstrap({
+        ucsdk,
+        bootstrap,
+        vendor: 'Vendor',
+      });
       expect(adapter.streamConstraints.maxOutgoingResolution).to.equal(720);
 
       callback({ event: 'vdiStreamConstraintsChanged', maxOutgoingResolution: 360 });
@@ -418,14 +479,18 @@ describe('CitrixVDIAdapter', () => {
     it('has no stream constraints when the endpoint sent none', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       emitOnRegister({ event: 'vdiClientConnected' });
-      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      const adapter = await CitrixVDIAdapter.connectWithBootstrap({
+        ucsdk,
+        bootstrap,
+        vendor: 'Vendor',
+      });
       expect(adapter.streamConstraints).to.be.null;
     });
 
     it('does not initialize a Bootstrap that is already initialized', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'), true);
       emitOnRegister({ event: 'vdiClientConnected' });
-      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      await CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor' });
       expect((bootstrap.initBootstrap as sinon.SinonStub).called).to.be.false;
     });
 
@@ -434,9 +499,12 @@ describe('CitrixVDIAdapter', () => {
       (ucsdk.isFeatureOn as sinon.SinonStub).returns(false);
       emitOnRegister({ event: 'vdiClientConnected' });
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor' })
       ).to.be.rejectedWith('does not support WebRTC redirection');
       expect((ucsdk.isFeatureOn as sinon.SinonStub).calledWith('smart_sync')).to.be.false;
+      const added = (ucsdk.addVMEventCallback as sinon.SinonStub).firstCall.args[0];
+      expect((ucsdk.removeVMEventCallback as sinon.SinonStub).calledOnceWithExactly(added)).to.be
+        .true;
     });
 
     it('rejects when the endpoint has no Smart Sync', async () => {
@@ -444,14 +512,49 @@ describe('CitrixVDIAdapter', () => {
       (ucsdk.isFeatureOn as sinon.SinonStub).withArgs('smart_sync').returns(false);
       emitOnRegister({ event: 'vdiClientConnected' });
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor' })
       ).to.be.rejectedWith('does not support Smart Sync');
+      const added = (ucsdk.addVMEventCallback as sinon.SinonStub).firstCall.args[0];
+      expect((ucsdk.removeVMEventCallback as sinon.SinonStub).calledOnceWithExactly(added)).to.be
+        .true;
+    });
+
+    it('connects with the window handle and client area offset it is given', async () => {
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const adapter = await CitrixVDIAdapter.connectWithWindowHandle({
+        ucsdk,
+        windowHandle: '0x77',
+        clientAreaOffset: { x: 18, y: 260 },
+        vendor: 'Vendor',
+      });
+      expect(adapter.windowHandle).to.equal('0x77');
+      adapter.bindVideoElement(document.createElement('video'));
+      expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).calledOnceWith(18, 260, '0x77', false))
+        .to.be.true;
+    });
+
+    it('lets the UCSDK add the title bar height when it is given no client area offset', async () => {
+      emitOnRegister({ event: 'vdiClientConnected' });
+      const adapter = await CitrixVDIAdapter.connectWithWindowHandle({
+        ucsdk,
+        windowHandle: '0x77',
+        vendor: 'Vendor',
+      });
+      adapter.bindVideoElement(document.createElement('video'));
+      expect((ucsdk.setClientAreaOffset as sinon.SinonSpy).calledOnceWith(0, 0, '0x77', true)).to.be
+        .true;
+    });
+
+    it('rejects an empty window handle', async () => {
+      await expect(
+        CitrixVDIAdapter.connectWithWindowHandle({ ucsdk, windowHandle: '', vendor: 'Vendor' })
+      ).to.be.rejectedWith('no window handle');
     });
 
     it('rejects when the Bootstrap returns no window handle', async () => {
       bootstrap = makeBootstrap(Promise.resolve(''));
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor' })
       ).to.be.rejectedWith('no window handle');
       expect((ucsdk.initUCSDK as sinon.SinonStub).called).to.be.false;
     });
@@ -459,7 +562,7 @@ describe('CitrixVDIAdapter', () => {
     it('rejects when the window handle does not arrive in time', async () => {
       bootstrap = makeBootstrap(new Promise<string>(() => {}));
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
       ).to.be.rejectedWith('timed out waiting for the window handle');
     });
 
@@ -473,7 +576,7 @@ describe('CitrixVDIAdapter', () => {
         { event: 'vdiClientOther' },
         { event: 'vdiClientConnected', version: { receiver: '24.11' } }
       );
-      await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', logger });
+      await CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', logger });
       expect(warn.calledWith('CitrixVDIAdapter: endpoint disconnected, reason 7, channel closed'))
         .to.be.true;
       expect(info.calledWith('CitrixVDIAdapter: VM event vdiClientOther')).to.be.true;
@@ -485,7 +588,7 @@ describe('CitrixVDIAdapter', () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       emitOnRegister({ event: 'vdiClientDisconnected' }, { event: 'vdiClientOther' });
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 20 })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 20 })
       ).to.be.rejectedWith('timed out waiting for the endpoint connection');
     });
 
@@ -493,7 +596,7 @@ describe('CitrixVDIAdapter', () => {
       bootstrap = makeBootstrap(new Promise(resolve => setTimeout(() => resolve('0x2a'), 30)));
       const start = Date.now();
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 50 })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 50 })
       ).to.be.rejectedWith('timed out waiting for the endpoint connection');
       expect(Date.now() - start).to.be.at.least(75);
     });
@@ -503,7 +606,11 @@ describe('CitrixVDIAdapter', () => {
       try {
         bootstrap = makeBootstrap(new Promise<string>(() => {}));
         let rejected = false;
-        const result = CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+        const result = CitrixVDIAdapter.connectWithBootstrap({
+          ucsdk,
+          bootstrap,
+          vendor: 'Vendor',
+        });
         result.catch(() => (rejected = true));
         await clock.tickAsync(9999);
         expect(rejected).to.be.false;
@@ -526,7 +633,7 @@ describe('CitrixVDIAdapter', () => {
     it('resolves on the vdiClientConnected the UCSDK sends again when the endpoint is already connected', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'), true);
       startWithEndpointConnected();
-      const adapter = await CitrixVDIAdapter.connect({
+      const adapter = await CitrixVDIAdapter.connectWithBootstrap({
         ucsdk,
         bootstrap,
         vendor: 'Vendor',
@@ -541,7 +648,12 @@ describe('CitrixVDIAdapter', () => {
       startWithEndpointConnected();
       (ucsdk.isFeatureOn as sinon.SinonStub).withArgs('smart_sync').returns(false);
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 1000 })
+        CitrixVDIAdapter.connectWithBootstrap({
+          ucsdk,
+          bootstrap,
+          vendor: 'Vendor',
+          timeoutMs: 1000,
+        })
       ).to.be.rejectedWith('does not support Smart Sync');
     });
 
@@ -549,14 +661,14 @@ describe('CitrixVDIAdapter', () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'), true);
       isEndpointConnected = true;
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 20 })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 20 })
       ).to.be.rejectedWith('timed out waiting for the endpoint connection');
     });
 
     it('removes its callback when the endpoint does not connect', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
       ).to.be.rejectedWith('timed out waiting for the endpoint connection');
       const added = (ucsdk.addVMEventCallback as sinon.SinonStub).firstCall.args[0];
       expect((ucsdk.removeVMEventCallback as sinon.SinonStub).calledOnceWithExactly(added)).to.be
@@ -566,7 +678,7 @@ describe('CitrixVDIAdapter', () => {
     it('rejects when the endpoint does not connect in time', async () => {
       bootstrap = makeBootstrap(Promise.resolve('0x2a'));
       await expect(
-        CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
+        CitrixVDIAdapter.connectWithBootstrap({ ucsdk, bootstrap, vendor: 'Vendor', timeoutMs: 5 })
       ).to.be.rejectedWith('timed out waiting for the endpoint connection');
     });
 
@@ -579,7 +691,11 @@ describe('CitrixVDIAdapter', () => {
           setTimeout(() => emitVMEvent(registered, { event: 'vdiClientConnected' }), 0);
         }
       );
-      const adapter = await CitrixVDIAdapter.connect({ ucsdk, bootstrap, vendor: 'Vendor' });
+      const adapter = await CitrixVDIAdapter.connectWithBootstrap({
+        ucsdk,
+        bootstrap,
+        vendor: 'Vendor',
+      });
       const keptObserver = { endpointDidDisconnect: sinon.stub() };
       const removedObserver = { endpointDidDisconnect: sinon.stub() };
       adapter.addObserver({
@@ -612,7 +728,7 @@ describe('CitrixVDIAdapter', () => {
             setTimeout(() => emitVMEvent(registered, { event: 'vdiClientConnected' }), 0);
           }
         );
-        const adapter = await CitrixVDIAdapter.connect({
+        const adapter = await CitrixVDIAdapter.connectWithBootstrap({
           ucsdk,
           bootstrap,
           vendor: 'Vendor',
@@ -664,7 +780,7 @@ describe('CitrixVDIAdapter', () => {
       );
       const logger = new NoOpLogger();
       const error = sinon.spy(logger, 'error');
-      const adapter = await CitrixVDIAdapter.connect({
+      const adapter = await CitrixVDIAdapter.connectWithBootstrap({
         ucsdk,
         bootstrap,
         vendor: 'Vendor',
@@ -685,6 +801,40 @@ describe('CitrixVDIAdapter', () => {
         )
       ).to.be.true;
     });
+
+    describe('release', () => {
+      it('removes the VM event callback and the pagehide listener it added, once', async () => {
+        bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+        emitOnRegister({ event: 'vdiClientConnected' });
+        const adapter = await CitrixVDIAdapter.connectWithBootstrap({
+          ucsdk,
+          bootstrap,
+          vendor: 'Vendor',
+        });
+        const vmEventCallback = (ucsdk.addVMEventCallback as sinon.SinonStub).firstCall.args[0];
+        const pageHideListener = addEventListener.firstCall.args[1];
+
+        adapter.release();
+        adapter.release();
+        expect(
+          (ucsdk.removeVMEventCallback as sinon.SinonStub).calledOnceWithExactly(vmEventCallback)
+        ).to.be.true;
+        expect(removeEventListener.calledOnceWithExactly('pagehide', pageHideListener)).to.be.true;
+      });
+
+      it('keeps the UCSDK initialized and the window overlays', async () => {
+        bootstrap = makeBootstrap(Promise.resolve('0x2a'));
+        emitOnRegister({ event: 'vdiClientConnected' });
+        const adapter = await CitrixVDIAdapter.connectWithBootstrap({
+          ucsdk,
+          bootstrap,
+          vendor: 'Vendor',
+        });
+        adapter.release();
+        expect((ucsdk.deinitUCSDK as sinon.SinonStub).called).to.be.false;
+        expect((ucsdk.onWindowClose as sinon.SinonStub).called).to.be.false;
+      });
+    });
   });
 
   describe('background effects', () => {
@@ -704,7 +854,7 @@ describe('CitrixVDIAdapter', () => {
         disableVideoBackgroundEffect: sinon.stub().resolves(),
       };
       Object.assign(ucsdk, backgroundEffectStubs);
-      adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
     });
 
     it('are supported when the UCSDK has them and the endpoint turns them on', () => {
@@ -729,8 +879,8 @@ describe('CitrixVDIAdapter', () => {
     ] as const) {
       it(`are not supported by a UCSDK without ${call}`, () => {
         delete ucsdk[call];
-        expect(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }).supportsBackgroundEffects).to
-          .be.false;
+        expect(newCitrixAdapter({ ucsdk, windowHandle: '0x1f' }).supportsBackgroundEffects).to.be
+          .false;
       });
     }
 

@@ -63,9 +63,10 @@ import CitrixMediaDevices from './vdi/citrix/CitrixMediaDevices';
 import CitrixStreamConstraints from './vdi/citrix/CitrixStreamConstraints';
 import CitrixUCSDK from './vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from './vdi/citrix/CitrixVDIAdapter';
+import CitrixVDIAdapterBootstrapOptions from './vdi/citrix/CitrixVDIAdapterBootstrapOptions';
 import CitrixVDIAdapterConnectOptions from './vdi/citrix/CitrixVDIAdapterConnectOptions';
 import CitrixVDIAdapterObserver from './vdi/citrix/CitrixVDIAdapterObserver';
-import CitrixVDIAdapterOptions from './vdi/citrix/CitrixVDIAdapterOptions';
+import CitrixVDIAdapterWindowHandleOptions from './vdi/citrix/CitrixVDIAdapterWindowHandleOptions';
 import CitrixVMEvent from './vdi/citrix/CitrixVMEvent';
 import CleanRestartedSessionTask from './task/CleanRestartedSessionTask';
 import CleanStoppedSessionTask from './task/CleanStoppedSessionTask';
@@ -455,9 +456,10 @@ export {
   CitrixStreamConstraints,
   CitrixUCSDK,
   CitrixVDIAdapter,
+  CitrixVDIAdapterBootstrapOptions,
   CitrixVDIAdapterConnectOptions,
   CitrixVDIAdapterObserver,
-  CitrixVDIAdapterOptions,
+  CitrixVDIAdapterWindowHandleOptions,
   CitrixVMEvent,
   CleanRestartedSessionTask,
   CleanStoppedSessionTask,
