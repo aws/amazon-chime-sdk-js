@@ -72,7 +72,7 @@ import ParallelGroupTask from '../task/ParallelGroupTask';
 import PromoteToPrimaryMeetingTask from '../task/PromoteToPrimaryMeetingTask';
 import ReceiveAudioInputTask from '../task/ReceiveAudioInputTask';
 import ReceiveRemoteVideoPauseResume from '../task/ReceiveRemoteVideoPauseResumeTask';
-import ReceiveVideoInputTask from '../task/ReceiveVideoInputTask';
+import ReceiveVideoInputTask, { checkAndApplyVideoConstraint } from '../task/ReceiveVideoInputTask';
 import ReceiveVideoStreamIndexTask from '../task/ReceiveVideoStreamIndexTask';
 import SendAndReceiveDataMessagesTask from '../task/SendAndReceiveDataMessagesTask';
 import SerialGroupTask from '../task/SerialGroupTask';
@@ -1391,6 +1391,11 @@ export default class DefaultAudioVideoController
       );
     }
 
+    await checkAndApplyVideoConstraint(
+      videoStream.getVideoTracks()[0],
+      this.meetingSessionContext.meetingSessionConfiguration,
+      this.meetingSessionContext.logger
+    );
     await this.meetingSessionContext.transceiverController.setVideoInput(
       videoStream.getVideoTracks()[0]
     );
