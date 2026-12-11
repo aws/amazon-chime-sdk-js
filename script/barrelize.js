@@ -28,6 +28,7 @@ const ignoredTypes = [
   'CitrixRTCPeerConnection',
   'CitrixRTCRtpSender',
   'CitrixRTCRtpTransceiver',
+  'CitrixVDIAdapterOptions',
 
   // These are @internal Voice Focus types.
   'VoiceFocusTransformDeviceDelegate',
