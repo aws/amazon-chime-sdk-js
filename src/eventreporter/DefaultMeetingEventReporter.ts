@@ -75,6 +75,9 @@ export default class DefaultMeetingEventReporter implements EventReporter, Destr
     name: MeetingHistoryState,
     attributes?: { [key: string]: string | number }
   ): Promise<void> {
+    if (this.destroyed) {
+      return;
+    }
     this.logger.debug(
       `Event Reporting - DefaultMeetingEventReporter - event received in reportEvent ${ts}, ${name}, ${JSON.stringify(
         attributes
