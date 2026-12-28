@@ -72,7 +72,7 @@ import ParallelGroupTask from '../task/ParallelGroupTask';
 import PromoteToPrimaryMeetingTask from '../task/PromoteToPrimaryMeetingTask';
 import ReceiveAudioInputTask from '../task/ReceiveAudioInputTask';
 import ReceiveRemoteVideoPauseResume from '../task/ReceiveRemoteVideoPauseResumeTask';
-import ReceiveVideoInputTask, { checkAndApplyVideoConstraint } from '../task/ReceiveVideoInputTask';
+import ReceiveVideoInputTask from '../task/ReceiveVideoInputTask';
 import ReceiveVideoStreamIndexTask from '../task/ReceiveVideoStreamIndexTask';
 import SendAndReceiveDataMessagesTask from '../task/SendAndReceiveDataMessagesTask';
 import SerialGroupTask from '../task/SerialGroupTask';
@@ -109,6 +109,7 @@ import SimulcastUplinkPolicy from '../videouplinkbandwidthpolicy/SimulcastUplink
 import DefaultVolumeIndicatorAdapter from '../volumeindicatoradapter/DefaultVolumeIndicatorAdapter';
 import WebSocketAdapter from '../websocketadapter/WebSocketAdapter';
 import AudioVideoControllerState from './AudioVideoControllerState';
+import checkAndApplyVideoConstraint from './checkAndApplyVideoConstraint';
 
 export default class DefaultAudioVideoController
   implements

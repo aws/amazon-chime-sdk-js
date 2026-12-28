@@ -77,6 +77,9 @@ const ignoredTypes = [
   // Events ingestion internal functions.
   'flattenEventAttributes',
 
+  // Video input internal functions.
+  'checkAndApplyVideoConstraint',
+
   // Constants that we dont need to export
   'DeferredPromise',
   'VideoFxConstants',
