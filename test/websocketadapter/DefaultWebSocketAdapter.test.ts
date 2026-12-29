@@ -119,4 +119,27 @@ describe('DefaultWebSocketAdapter', () => {
     expect(closeCalled).to.be.true;
     expect(socket.readyState()).to.equal(WebSocketReadyState.Closed);
   });
+
+  it('returns the ready state when the global WebSocket is undefined', async () => {
+    const originalWebSocket = global.WebSocket;
+    const asyncWaitMs = 10;
+    const behavior = new DOMMockBehavior();
+    behavior.asyncWaitMs = asyncWaitMs;
+    domMockBuilder = new DOMMockBuilder(behavior);
+    socket.create('http://example.com', ['testProtocol']);
+
+    global.WebSocket = undefined;
+    try {
+      expect(socket.readyState()).to.equal(WebSocketReadyState.Connecting);
+      await tick(clock, asyncWaitMs + 10);
+      expect(socket.readyState()).to.equal(WebSocketReadyState.Open);
+
+      socket.close();
+      expect(socket.readyState()).to.equal(WebSocketReadyState.Closing);
+      await tick(clock, asyncWaitMs + 10);
+      expect(socket.readyState()).to.equal(WebSocketReadyState.Closed);
+    } finally {
+      global.WebSocket = originalWebSocket;
+    }
+  });
 });
