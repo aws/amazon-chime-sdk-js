@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed `Event Reporting - Error adding event to buffer TypeError: Cannot read properties of undefined (reading 'addItem')` when an event such as `meetingEnded` is published while `DefaultEventController.destroy()` is running. `DefaultMeetingEventReporter` now ignores events reported after its `destroy()` begins, so observers still receive an event published during teardown and the ingestion service does not, as after `destroy()`.
 - Fixed remote video that sometimes never decodes on Chrome 159 and later after a resubscription, for example when a remote attendee restarts their video or starts content share. Chrome references an `RTCRtpScriptTransformer` only weakly until it has connected it, so the encoded transform worker now keeps each transformer for 10 seconds after `onrtctransform`.
 - Fixed `StatsCollector` logging `Cannot read properties of null (reading 'currentState')` when a WebRTC stats request that was in flight at `stop()` completes afterwards, for example when leaving a meeting. That last report is now processed without the CPU pressure metric instead of being dropped.
 

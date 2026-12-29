@@ -297,4 +297,25 @@ describe('DefaultEventController', () => {
     mockBuilder.cleanup();
     await eventController.destroy();
   });
+
+  it('does not report an event published while it is being destroyed', async () => {
+    const mockBuilder = new DOMMockBuilder();
+    emptyConfiguration.urls.eventIngestionURL = 'https://localhost:8080/client-events';
+    eventController = new DefaultEventController(emptyConfiguration, logger);
+    await eventController.publishEvent('meetingStartRequested');
+    const receivedNames: EventName[] = [];
+    eventController.addObserver({
+      eventDidReceive(name: EventName): void {
+        receivedNames.push(name);
+      },
+    });
+    const errorSpy = sinon.spy(logger, 'error');
+
+    await Promise.all([eventController.publishEvent('meetingEnded'), eventController.destroy()]);
+    await clock.tickAsync(100);
+
+    expect(errorSpy.called, String(errorSpy.firstCall?.args[0])).to.be.false;
+    expect(receivedNames).to.deep.equal(['meetingEnded']);
+    mockBuilder.cleanup();
+  });
 });
