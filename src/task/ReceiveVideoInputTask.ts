@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import AudioVideoControllerState from '../audiovideocontroller/AudioVideoControllerState';
-import checkAndApplyVideoConstraint from '../audiovideocontroller/checkAndApplyVideoConstraint';
 import { SdkStreamServiceType } from '../signalingprotocol/SignalingProtocol.js';
+import checkAndApplyVideoConstraint from '../utils/checkAndApplyVideoConstraint';
 import BaseTask from './BaseTask';
 
 /**

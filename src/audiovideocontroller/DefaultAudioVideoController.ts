@@ -87,6 +87,7 @@ import DefaultTransceiverController from '../transceivercontroller/DefaultTransc
 import SimulcastContentShareTransceiverController from '../transceivercontroller/SimulcastContentShareTransceiverController';
 import SimulcastTransceiverController from '../transceivercontroller/SimulcastTransceiverController';
 import VideoOnlyTransceiverController from '../transceivercontroller/VideoOnlyTransceiverController';
+import checkAndApplyVideoConstraint from '../utils/checkAndApplyVideoConstraint';
 import { Maybe } from '../utils/Types';
 import DefaultVideoCaptureAndEncodeParameter from '../videocaptureandencodeparameter/DefaultVideoCaptureAndEncodeParameter';
 import AllHighestVideoBandwidthPolicy from '../videodownlinkbandwidthpolicy/AllHighestVideoBandwidthPolicy';
@@ -109,7 +110,6 @@ import SimulcastUplinkPolicy from '../videouplinkbandwidthpolicy/SimulcastUplink
 import DefaultVolumeIndicatorAdapter from '../volumeindicatoradapter/DefaultVolumeIndicatorAdapter';
 import WebSocketAdapter from '../websocketadapter/WebSocketAdapter';
 import AudioVideoControllerState from './AudioVideoControllerState';
-import checkAndApplyVideoConstraint from './checkAndApplyVideoConstraint';
 
 export default class DefaultAudioVideoController
   implements
