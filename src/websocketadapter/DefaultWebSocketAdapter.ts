@@ -63,14 +63,16 @@ export default class DefaultWebSocketAdapter implements WebSocketAdapter {
     if (!this.connection) {
       return WebSocketReadyState.None;
     }
+    // Use the values from the WebSocket standard, because the global `WebSocket` can become undefined
+    // while the connection is still open, for example after the user cancels a page reload twice.
     switch (this.connection.readyState) {
-      case WebSocket.CONNECTING:
+      case 0: // CONNECTING
         return WebSocketReadyState.Connecting;
-      case WebSocket.OPEN:
+      case 1: // OPEN
         return WebSocketReadyState.Open;
-      case WebSocket.CLOSING:
+      case 2: // CLOSING
         return WebSocketReadyState.Closing;
-      case WebSocket.CLOSED:
+      case 3: // CLOSED
         return WebSocketReadyState.Closed;
     }
   }
