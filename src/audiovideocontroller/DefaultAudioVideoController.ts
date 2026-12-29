@@ -87,7 +87,7 @@ import DefaultTransceiverController from '../transceivercontroller/DefaultTransc
 import SimulcastContentShareTransceiverController from '../transceivercontroller/SimulcastContentShareTransceiverController';
 import SimulcastTransceiverController from '../transceivercontroller/SimulcastTransceiverController';
 import VideoOnlyTransceiverController from '../transceivercontroller/VideoOnlyTransceiverController';
-import checkAndApplyVideoConstraint from '../utils/checkAndApplyVideoConstraint';
+import { checkAndApplyVideoConstraint } from '../utils/mediaConstraints';
 import { Maybe } from '../utils/Types';
 import DefaultVideoCaptureAndEncodeParameter from '../videocaptureandencodeparameter/DefaultVideoCaptureAndEncodeParameter';
 import AllHighestVideoBandwidthPolicy from '../videodownlinkbandwidthpolicy/AllHighestVideoBandwidthPolicy';

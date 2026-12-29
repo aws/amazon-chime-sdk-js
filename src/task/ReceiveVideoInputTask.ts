@@ -3,7 +3,7 @@
 
 import AudioVideoControllerState from '../audiovideocontroller/AudioVideoControllerState';
 import { SdkStreamServiceType } from '../signalingprotocol/SignalingProtocol.js';
-import checkAndApplyVideoConstraint from '../utils/checkAndApplyVideoConstraint';
+import { checkAndApplyVideoConstraint } from '../utils/mediaConstraints';
 import BaseTask from './BaseTask';
 
 /**

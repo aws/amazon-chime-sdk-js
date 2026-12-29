@@ -8,7 +8,7 @@ import DefaultModality from '../modality/DefaultModality';
 /**
  * Caps a local video track to the meeting's maximum video or content share resolution and frame rate.
  */
-export default async function checkAndApplyVideoConstraint(
+export async function checkAndApplyVideoConstraint(
   mediaStreamTrack: MediaStreamTrack,
   meetingSessionConfiguration: MeetingSessionConfiguration,
   logger: Logger
