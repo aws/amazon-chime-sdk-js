@@ -15,6 +15,11 @@ export default interface CitrixUCSDK {
   addVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
   removeVMEventCallback(callback: (event: CitrixVMEvent) => void): void;
   isFeatureOn(feature: string): boolean;
+  /** Background effects on the endpoint camera, in UCSDK 5.1 and later. */
+  blurVideoBackground?(): Promise<unknown>;
+  replaceVideoBackgroundWithColor?(color: string): Promise<unknown>;
+  replaceVideoBackgroundWithImage?(url: string): Promise<unknown>;
+  disableVideoBackgroundEffect?(): Promise<unknown>;
   CitrixPeerConnection: new (configuration: RTCConfiguration) => CitrixPeerConnection;
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
   enumerateDevices(): Promise<MediaDeviceInfo[]>;

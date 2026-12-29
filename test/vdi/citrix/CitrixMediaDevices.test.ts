@@ -7,8 +7,7 @@ import * as sinon from 'sinon';
 import NoOpLogger from '../../../src/logger/NoOpLogger';
 import CitrixMediaDevices from '../../../src/vdi/citrix/CitrixMediaDevices';
 import CitrixUCSDK from '../../../src/vdi/citrix/CitrixUCSDK';
-import CitrixVDIAdapter from '../../../src/vdi/citrix/CitrixVDIAdapter';
-import { makeUcsdk } from './FakeCitrixUCSDK';
+import { makeUcsdk, newCitrixAdapter } from './FakeCitrixUCSDK';
 
 describe('CitrixMediaDevices', () => {
   const expect: Chai.ExpectStatic = chai.expect;
@@ -19,7 +18,7 @@ describe('CitrixMediaDevices', () => {
   });
 
   it('opens and lists devices through the UCSDK', async () => {
-    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
+    const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f', logger: new NoOpLogger() });
     const devices = new CitrixMediaDevices(adapter);
     await devices.getUserMedia({ video: true });
     await devices.enumerateDevices();
@@ -28,14 +27,14 @@ describe('CitrixMediaDevices', () => {
   });
 
   it('works without a logger', async () => {
-    const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
+    const devices = new CitrixMediaDevices(newCitrixAdapter({ ucsdk, windowHandle: '0x1f' }));
     await devices.getUserMedia({ audio: true });
     expect((ucsdk.getUserMedia as sinon.SinonStub).calledOnceWith({ audio: true })).to.be.true;
   });
 
   describe('before the endpoint reports stream constraints', () => {
     it('caps the maximum at the requested size', async () => {
-      const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
+      const devices = new CitrixMediaDevices(newCitrixAdapter({ ucsdk, windowHandle: '0x1f' }));
       await devices.getUserMedia({
         video: { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 15 } },
       });
@@ -47,7 +46,7 @@ describe('CitrixMediaDevices', () => {
     });
 
     it('leaves requests without a size or with only a minimum alone', async () => {
-      const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
+      const devices = new CitrixMediaDevices(newCitrixAdapter({ ucsdk, windowHandle: '0x1f' }));
       await devices.getUserMedia({ video: { deviceId: 'camera', height: { min: 360 } } });
       expect((ucsdk.getUserMedia as sinon.SinonStub).firstCall.args[0].video).to.deep.equal({
         deviceId: 'camera',
@@ -58,7 +57,7 @@ describe('CitrixMediaDevices', () => {
 
   describe("with the endpoint's maxOutgoingResolution", () => {
     function devicesWithEndpointLimit(maxOutgoingResolution: number): CitrixMediaDevices {
-      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const adapter = newCitrixAdapter({ ucsdk, windowHandle: '0x1f' });
       // @ts-ignore
       adapter.setStreamConstraints({ maxOutgoingResolution });
       return new CitrixMediaDevices(adapter);

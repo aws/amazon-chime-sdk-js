@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import VideoCodecCapability from '../sdp/VideoCodecCapability';
+import VDIAdapterObserver from './VDIAdapterObserver';
 
 /**
  * A virtual desktop platform that runs media on the user's device instead of in
@@ -76,4 +77,10 @@ export default interface VDIAdapter {
 
   /** Returns the sink ID of the default audio output device. Without it, the empty string. */
   getDefaultSinkId?(): string;
+
+  /** Adds an observer of the endpoint, for a platform whose endpoint can disconnect. */
+  addObserver?(observer: VDIAdapterObserver): void;
+
+  /** Removes an observer added with `addObserver`. */
+  removeObserver?(observer: VDIAdapterObserver): void;
 }
