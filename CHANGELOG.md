@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fixed remote video that sometimes never decodes on Chrome 159 and later after a resubscription, for example when a remote attendee restarts their video or starts content share. Chrome references an `RTCRtpScriptTransformer` only weakly until it has connected it, so the encoded transform worker now keeps each transformer for 10 seconds after `onrtctransform`.
 - Fixed `StatsCollector` logging `Cannot read properties of null (reading 'currentState')` when a WebRTC stats request that was in flight at `stop()` completes afterwards, for example when leaving a meeting. That last report is now processed without the CPU pressure metric instead of being dropped.
+- Fixed `FinishGatheringICECandidatesTask` rejecting with "no ice candidates were gathered" on a UCSDK-redirected connection, such as `CitrixVDIAdapter`, whose `setLocalDescription` also waits for the UCSDK to sync its transceivers: a relay candidate gathered during that wait fires its one `icecandidate` event before the task attaches its listener, so the task saw only the gathering-end event with no candidates of its own even though the candidate had already reached the SDP. The task now accepts gathering as done whenever the SDP has a candidate, the same condition it already uses to bypass gathering altogether.
 
 ## [3.33.0] - 2026-07-08
 
