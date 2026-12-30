@@ -165,18 +165,23 @@ describe('FinishGatheringICECandidatesTask', () => {
       });
     });
 
-    // Citrix's redirected connection can finish gathering, and fire its one `icecandidate`
-    // event, before this task attaches its listener: `context.iceCandidates` then stays empty
-    // although the candidate reached the SDP. The gathering-end signal this task does see must
-    // still resolve, going only by the SDP, like the bypass check above does.
-    it('can be run and succeed when gathering becomes complete with candidates in the SDP but none seen by this task', done => {
+    // A candidate that reached the SDP without this task's own listener ever seeing it must
+    // still fail gathering at this branch: the SDP alone is sufficient only at the bypass check
+    // above, which runs before the task starts listening at all.
+    it('throws error when gathering becomes complete with a candidate in the SDP but none seen by this task', done => {
       const peer = context.peer;
       setLocalDescription(peer, SDPMock.LOCAL_OFFER_WITHOUT_CANDIDATE);
       task = new FinishGatheringICECandidatesTask(context, 300);
-      task.run().then(() => {
-        expect(context.iceCandidates.length).to.be.equal(0);
-        done();
-      });
+      task
+        .run()
+        .then(() => {
+          done(new Error('This line should not be reached.'));
+        })
+        .catch((error: Error) => {
+          expect(context.iceCandidates.length).to.be.equal(0);
+          expect(error.message).to.be.equal('no ice candidates were gathered');
+          done();
+        });
 
       new TimeoutScheduler(100).start(() => {
         // @ts-ignore

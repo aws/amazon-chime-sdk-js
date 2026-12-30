@@ -149,15 +149,10 @@ export default class FinishGatheringICECandidatesTask extends BaseTask {
           if (this.context.peer.iceGatheringState === 'complete') {
             this.context.logger.info('done gathering ice candidates');
             this.removeEventListener();
-            // Expected: this task's own `icecandidate` listener has seen every candidate gathered,
-            // so `this.context.iceCandidates` is non-empty exactly when the SDP has one.
-            // Actual (Citrix UCSDK redirected connection): gathering can finish, and fire its one
-            // `icecandidate` event, before this task attaches its listener -- `setLocalDescription`
-            // on that connection also waits for the UCSDK to sync its transceivers, and the relay
-            // candidate can arrive during that wait. The event this task does see is the gathering
-            // end signal, with `iceCandidates` still empty although the candidate reached the SDP.
-            // Patch: the SDP already gathered is sufficient, matching the bypass check above.
-            if (!new SDP(this.context.peer.localDescription.sdp).hasCandidates()) {
+            if (
+              !new SDP(this.context.peer.localDescription.sdp).hasCandidates() ||
+              this.context.iceCandidates.length === 0
+            ) {
               reject(new Error('no ice candidates were gathered'));
               delete this.cancelPromise;
             } else {
