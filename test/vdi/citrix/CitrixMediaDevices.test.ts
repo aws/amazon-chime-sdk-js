@@ -60,6 +60,24 @@ describe('CitrixMediaDevices', () => {
     }
   });
 
+  it('gives up on an enumerateDevices call the UCSDK never answers', async () => {
+    const clock = sinon.useFakeTimers();
+    try {
+      (ucsdk.enumerateDevices as sinon.SinonStub).returns(new Promise(() => {})); // never settles
+      const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
+      const result = devices.enumerateDevices();
+      const settled = sinon.stub();
+      result.catch(settled);
+      await clock.tickAsync(14999);
+      expect(settled.called).to.be.false;
+      await clock.tickAsync(1);
+      expect(settled.calledOnce).to.be.true;
+      await expect(result).to.be.rejectedWith('CitrixVDIAdapter: enumerateDevices timed out');
+    } finally {
+      clock.restore();
+    }
+  });
+
   describe('before the endpoint reports stream constraints', () => {
     it('caps the maximum at the requested size', async () => {
       const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));

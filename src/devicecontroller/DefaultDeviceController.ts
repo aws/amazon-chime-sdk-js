@@ -970,7 +970,13 @@ export default class DefaultDeviceController
     const oldAudioInputDevices = this.listCachedDevicesOfKind('audioinput');
     const oldVideoInputDevices = this.listCachedDevicesOfKind('videoinput');
     const oldAudioOutputDevices = this.listCachedDevicesOfKind('audiooutput');
-    await this.updateDeviceInfoCacheFromBrowser();
+    try {
+      await this.updateDeviceInfoCacheFromBrowser();
+    } catch (error) {
+      // Otherwise this stays true forever and every later device change is ignored.
+      this.alreadyHandlingDeviceChange = false;
+      throw error;
+    }
     const newAudioInputDevices = this.listCachedDevicesOfKind('audioinput');
     const newVideoInputDevices = this.listCachedDevicesOfKind('videoinput');
     const newAudioOutputDevices = this.listCachedDevicesOfKind('audiooutput');
@@ -1085,6 +1091,16 @@ export default class DefaultDeviceController
     /* istanbul ignore next */
     // @ts-ignore
     return !!streamId && streamId === selection?.constraints?.video?.streamId;
+  }
+
+  // True for the fake constraint getMediaStreamConstraints creates for an application-supplied
+  // MediaStream, which carries no real deviceId.
+  private hasStreamIdConstraint(
+    kind: 'audio' | 'video',
+    constraints: MediaStreamConstraints | null
+  ): boolean {
+    // @ts-ignore
+    return !!constraints?.[kind]?.streamId;
   }
 
   private hasSameGroupId(groupId: string, kind: string, device: Device): boolean {
@@ -1341,7 +1357,15 @@ export default class DefaultDeviceController
         return;
       }
       const deviceId = this.getMediaTrackSettings(activeDevice.stream)?.deviceId;
-      this.stopTracksAndRemoveCallbacks(kind);
+      // An application-supplied MediaStream has no real deviceId: chooseInputIntrinsicDevice
+      // stored its stream id as a fake constraint, which getUserMedia does not understand and
+      // would silently answer with the endpoint's default device instead. There is no way to
+      // reopen the application's own stream, so this is lost the same way a removed device is.
+      if (this.hasStreamIdConstraint(kind, activeDevice.constraints)) {
+        lost = true;
+        lostDeviceId = deviceId;
+        return;
+      }
       const newDevice = new DeviceSelection();
       newDevice.constraints = activeDevice.constraints;
       this.logger.info(`opening the ${kind} input again on the VDI endpoint`);
@@ -1357,6 +1381,11 @@ export default class DefaultDeviceController
         lostDeviceId = deviceId;
         return;
       }
+      // Only now, with the replacement in hand: the meeting's own reconnect also runs while this
+      // is away, and it reads activeDevices directly, not through this queue; clearing it before
+      // the round trip above left it finding no device and stopping the local tile for good. The
+      // old tracks are already retired, so stopping them late reaches nothing.
+      this.stopTracksAndRemoveCallbacks(kind);
       await this.handleNewInputDevice(kind, newDevice);
       // The new track starts enabled.
       if (kind === 'audio' && this.muted) {

@@ -4563,7 +4563,7 @@ describe('DefaultAudioVideoController', () => {
       for (const disconnected of [
         SessionStateControllerState.Disconnecting,
         SessionStateControllerState.NotConnected,
-        // Covers a reconnect attempt already running, or a deferred Fail waiting behind it.
+        // Covers a reconnect attempt already running, or the first connect not finished yet.
         SessionStateControllerState.Connecting,
       ]) {
         it(`does not reconnect while ${SessionStateControllerState[disconnected]}`, async () => {
@@ -4610,6 +4610,24 @@ describe('DefaultAudioVideoController', () => {
         await tick(defaultDelay);
         webSocketAdapter.send(makeLeaveAckFrame());
         await tick(defaultDelay);
+      });
+
+      it('keeps observing the endpoint through a disconnect on the way to a retry', async () => {
+        await start();
+        // @ts-ignore: a connect-failure cleanup that is about to retry, not a real stop.
+        audioVideoController.cleanUpMediaStreamsAfterStop(true);
+        expect(endpointObservers.size).to.equal(1);
+        endpointConnects();
+        await tick(defaultDelay);
+        expect(endpointReconnects).to.deep.equal([true]);
+        await stop();
+      });
+
+      it('stops observing the endpoint on a cleanup that is not retrying', async () => {
+        await start();
+        // @ts-ignore
+        audioVideoController.cleanUpMediaStreamsAfterStop(false);
+        expect(endpointObservers.size).to.equal(0);
       });
     });
 

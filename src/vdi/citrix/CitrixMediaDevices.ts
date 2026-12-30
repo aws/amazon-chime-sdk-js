@@ -8,6 +8,7 @@ import CitrixVDIAdapter from './CitrixVDIAdapter';
 // otherwise stay pending indefinitely, such as reopening a device right as the endpoint
 // disconnects again.
 const GET_USER_MEDIA_TIMEOUT_MS = 15000;
+const ENUMERATE_DEVICES_TIMEOUT_MS = 15000;
 
 /** Opens and lists the devices on the Citrix endpoint through the UCSDK. */
 export default class CitrixMediaDevices implements Pick<
@@ -41,7 +42,11 @@ export default class CitrixMediaDevices implements Pick<
   }
 
   enumerateDevices(): Promise<MediaDeviceInfo[]> {
-    return this.adapter.ucsdk.enumerateDevices();
+    return withTimeout(
+      this.adapter.ucsdk.enumerateDevices(),
+      ENUMERATE_DEVICES_TIMEOUT_MS,
+      'CitrixVDIAdapter: enumerateDevices'
+    );
   }
 }
 

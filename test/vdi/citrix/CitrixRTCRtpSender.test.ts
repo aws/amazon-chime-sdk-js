@@ -54,8 +54,10 @@ describe('CitrixRTCRtpSender', () => {
   it('reaches the UCSDK no more once its connection is retired', async () => {
     const inner = {
       track: { id: 'track' },
+      transform: null as unknown,
       replaceTrack: sinon.stub(),
       setParameters: sinon.stub(),
+      setStreams: sinon.stub(),
     };
     const sender = new CitrixRTCRtpSender(
       inner as unknown as RTCRtpSender,
@@ -65,8 +67,12 @@ describe('CitrixRTCRtpSender', () => {
     );
     await sender.replaceTrack(null);
     await sender.setParameters({} as RTCRtpSendParameters);
+    sender.transform = {} as RTCRtpTransform;
+    sender.setStreams({} as MediaStream);
     expect(inner.replaceTrack.called).to.be.false;
     expect(inner.setParameters.called).to.be.false;
+    expect(inner.transform).to.be.null;
+    expect(inner.setStreams.called).to.be.false;
   });
 
   describe('replaceTrack', () => {

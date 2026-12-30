@@ -38,7 +38,10 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   // Retires, when the endpoint disconnects, everything handed out from it.
   private retireOnDisconnect: (() => void)[] = [];
 
-  // TODO: an adapter constructed without connect() does not remove its video overlays on pagehide.
+  // TODO: an adapter constructed without connect() does not remove its video overlays on
+  // pagehide, and gets none of the endpoint-reconnect handling either: nothing calls
+  // retireEndpointObjects for it, so the objects it hands out are never retired and
+  // retireOnDisconnect only grows.
   constructor(options: CitrixVDIAdapterOptions) {
     this.ucsdk = options.ucsdk;
     this.windowHandle = options.windowHandle;
@@ -86,6 +89,16 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     for (const track of stream.getTracks()) {
       this.retireOnDisconnect.push(() => {
         track.stop = (): void => {};
+        // Expected (WebRTC): a track that stopped ignores a later mute.
+        // Actual (UCSDK): nothing stops it, so toggleLocalAudioInputStream's `enabled = ...`
+        // during the outage, or before the reopen replaces this selection, would otherwise write
+        // to a UCSDK object a later getUserMedia can reuse the number of.
+        const enabled = track.enabled;
+        Object.defineProperty(track, 'enabled', {
+          configurable: true,
+          get: () => enabled,
+          set: () => {},
+        });
         retiredTracks.add(track);
       });
     }

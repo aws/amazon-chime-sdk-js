@@ -778,6 +778,17 @@ describe('CitrixVDIAdapter', () => {
         expect(remote.dispatched.firstCall.args[0].type).to.equal('ended');
       });
 
+      it('ignore a later write to enabled, so a mute during the outage does not reach the endpoint', async () => {
+        const local = endpointTrack();
+        local.track.enabled = true;
+        (ucsdk.getUserMedia as sinon.SinonStub).resolves({ getTracks: () => [local.track] });
+        const adapter = await connect();
+        await adapter.mediaDevices.getUserMedia({ video: true });
+        disconnect();
+        local.track.enabled = false;
+        expect(local.track.enabled).to.be.true;
+      });
+
       it('are not sent to a connection made after the disconnect', async () => {
         const local = endpointTrack();
         (ucsdk.getUserMedia as sinon.SinonStub).resolves({ getTracks: () => [local.track] });

@@ -2386,6 +2386,25 @@ describe('DefaultDeviceController', () => {
       expect(callCount).to.equal(0);
     });
 
+    it('still handles a later device change after enumerateDevices throws', async () => {
+      await deviceController.listAudioInputDevices();
+      const changes = { audioInputsChanged: sinon.stub() };
+      deviceController.addDeviceChangeObserver(changes);
+      domMockBehavior.enumerateDevicesSucceeds = false;
+      // @ts-ignore
+      await expect(deviceController.handleDeviceChange()).to.be.rejectedWith(
+        'failed to enumerate devices'
+      );
+      domMockBehavior.enumerateDevicesSucceeds = true;
+      domMockBehavior.enumerateDeviceList = [
+        getMediaDeviceInfo('other-mic', 'audioinput', 'Other Mic', 'group'),
+      ];
+      // @ts-ignore
+      await deviceController.handleDeviceChange();
+      await tick(clock, 100);
+      expect(changes.audioInputsChanged.calledOnce).to.be.true;
+    });
+
     it('gets a non-mute callback when a device is chosen', async () => {
       const output = new Promise((resolve, _reject) => {
         const observer: DeviceChangeObserver = {
@@ -3144,6 +3163,28 @@ describe('DefaultDeviceController', () => {
         expect(await deviceController.acquireAudioInputStream()).to.equal(audio);
       });
 
+      it('keeps a video device chosen while the camera is still reopening', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        await deviceController.startAudioInput(stringDeviceId);
+        const oldVideoStream = await deviceController.acquireVideoInputStream();
+        gum.onCall(2).resolves(newStream()); // the audio reopen, which runs first
+        let resolveVideo: (stream: MediaStream) => void;
+        gum.onCall(3).returns(
+          new Promise<MediaStream>(resolve => {
+            resolveVideo = resolve;
+          })
+        );
+        observer.endpointDidConnect();
+        await clock.tickAsync(0);
+        // The meeting's own reconnect reads activeDevices directly while this is still awaiting
+        // the camera; it must find the old stream, not nothing, or it stops the local tile for
+        // good (see DefaultAudioVideoController's reconnect, which only resumes a tile that is
+        // still started).
+        expect(await deviceController.acquireVideoInputStream()).to.equal(oldVideoStream);
+        resolveVideo(newStream());
+        await clock.tickAsync(100);
+      });
+
       it('points the video previews at the new stream', async () => {
         await deviceController.startVideoInput(stringDeviceId);
         const preview = document.createElement('video');
@@ -3208,6 +3249,15 @@ describe('DefaultDeviceController', () => {
         gum.onSecondCall().rejects(new Error('NotFoundError'));
         await endpointConnects();
         expect(changes.audioInputStreamEnded.calledOnceWithExactly(undefined)).to.be.true;
+      });
+
+      it('tells the application its input is gone instead of reopening an application-supplied stream on a different device', async () => {
+        await deviceController.startAudioInput(new MediaStream());
+        const changes = { audioInputStreamEnded: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        await endpointConnects();
+        expect(gum.called).to.be.false;
+        expect(changes.audioInputStreamEnded.calledOnce).to.be.true;
       });
 
       it('stops video when the camera cannot be opened again, and still reopens audio', async () => {

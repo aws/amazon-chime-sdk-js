@@ -63,6 +63,9 @@ export default class CitrixRTCRtpSender implements RTCRtpSender {
   }
 
   set transform(transform: RTCRtpTransform | null) {
+    if (this.peer.retired) {
+      return;
+    }
     this.inner.transform = transform;
   }
 
@@ -86,6 +89,9 @@ export default class CitrixRTCRtpSender implements RTCRtpSender {
   }
 
   setStreams(...streams: MediaStream[]): void {
+    if (this.peer.retired) {
+      return;
+    }
     this.inner.setStreams(...streams);
   }
 }

@@ -965,7 +965,7 @@ export default class DefaultAudioVideoController
           this.configuration.connectionTimeoutMs
         ),
       ];
-      this.cleanUpMediaStreamsAfterStop();
+      this.cleanUpMediaStreamsAfterStop(reconnecting);
       await new SerialGroupTask(this.logger, this.wrapTaskName('AudioVideoClean'), subtasks).run();
     } catch (cleanError) {
       /* istanbul ignore next */
@@ -1626,9 +1626,14 @@ export default class DefaultAudioVideoController
     return `${taskName}/${this.configuration.meetingId}/${this.configuration.credentials.attendeeId}`;
   }
 
-  private cleanUpMediaStreamsAfterStop(): void {
+  // A disconnect on the way to a retry (reconnecting true) keeps the VDI observer: removing it
+  // here left endpointDidConnect reaching nobody for the rest of that attempt, so an endpoint
+  // that came back during it was not reported.
+  private cleanUpMediaStreamsAfterStop(reconnecting: boolean = false): void {
     this._mediaStreamBroker.removeMediaStreamBrokerObserver(this);
-    this.configuration.vdiAdapter?.removeObserver?.(this.vdiAdapterObserver);
+    if (!reconnecting) {
+      this.configuration.vdiAdapter?.removeObserver?.(this.vdiAdapterObserver);
+    }
     this.meetingSessionContext.activeAudioInput = undefined;
     this.meetingSessionContext.activeVideoInput = undefined;
   }
@@ -1831,12 +1836,11 @@ export default class DefaultAudioVideoController
     // The connection ran on the endpoint's previous media engine.
     endpointDidConnect: () => {
       const state = this.sessionStateController.state();
-      // Expected: a reconnect this starts only overrides a disableReconnect() this itself did.
-      // Actual: Connecting also covers an already-running reconnect (or the first connect), and
-      // a Fail that landed while it ran stays deferred there, with disableReconnect() already
-      // called. Resetting the reconnect controller in that state re-enables a reconnect the SDK
-      // had already decided to give up on, so it is excluded along with NotConnected and
-      // Disconnecting, where no reconnect should start either.
+      // Connecting covers an already-running reconnect or the first connect, where starting
+      // another would be redundant or premature; stopReturningPromise() can also leave a
+      // Disconnect deferred there, which resetting the controller should not undo. So Connecting
+      // is excluded, along with NotConnected and Disconnecting, where no reconnect should start
+      // either.
       if (
         state === SessionStateControllerState.NotConnected ||
         state === SessionStateControllerState.Connecting ||

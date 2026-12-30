@@ -31,6 +31,7 @@ export default class MeetingSessionStatus {
       case MeetingSessionStatusCode.TaskFailed:
       case MeetingSessionStatusCode.NoAttendeePresent:
       case MeetingSessionStatusCode.SignalingChannelClosedUnexpectedly:
+      case MeetingSessionStatusCode.VDIEndpointReconnected:
         return true;
       default:
         return false;

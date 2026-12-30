@@ -18,7 +18,9 @@ export default interface VDIAdapterObserver {
   endpointDidConnect?(): void;
   /**
    * The endpoint connected again after `endpointDidDisconnect` but no longer redirects media, such
-   * as a client on another device. Stop using the adapter and use the browser.
+   * as a client on another device. Stop using the adapter and use the browser: the SDK itself
+   * does not switch away from a configured adapter on this event, it only stops suppressing
+   * device-change notifications for the outage.
    */
   endpointDidConnectWithoutRedirection?(): void;
 }
