@@ -100,6 +100,10 @@ export const STRINGS = {
   backgroundUnavailable:
     'Background effects could not start in this browser, so the camera shows as is.',
   backgroundToggle: (effect: string) => `Background effect: ${effect}`,
+  citrixEndpointDisconnected: 'The Citrix endpoint disconnected. Video resumes when it reconnects.',
+  citrixEndpointReconnected: 'The Citrix endpoint reconnected.',
+  citrixEndpointLostRedirection:
+    'The Citrix endpoint reconnected without video redirection. Rejoin to use browser video.',
   backgroundSection: 'Background',
   backgroundImages: 'Images',
   backgroundColors: 'Colors',

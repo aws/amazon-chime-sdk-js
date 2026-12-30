@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { AudioVideoFacade } from 'amazon-chime-sdk-js';
+import { AudioVideoFacade, VDIAdapterObserver } from 'amazon-chime-sdk-js';
 
 import { MeetingConfig } from '../config/MeetingConfig';
 import { ConfigValues } from '../config/schema';
@@ -746,10 +746,34 @@ export default class DemoMeetingApp implements DockActions, SessionUi {
         onNotice: message => Toast.show({ message, durationMs: 6000 }),
         onDeviceProblem: (kind, reason) => this.applyDeviceProblem(kind, reason),
       },
-      pageElements.devices()
+      pageElements.devices(),
+      this.session.vdiAdapter
     );
     this._devices = devices;
+    this.observeCitrixEndpoint();
     return devices;
+  }
+
+  private citrixEndpointObserver: VDIAdapterObserver | undefined;
+
+  private observeCitrixEndpoint(): void {
+    const adapter = this.session.vdiAdapter;
+    if (adapter === undefined) {
+      return;
+    }
+    if (this.citrixEndpointObserver !== undefined) {
+      adapter.removeObserver(this.citrixEndpointObserver);
+    }
+    this.citrixEndpointObserver = {
+      endpointDidDisconnect: () => Toast.show({ message: STRINGS.citrixEndpointDisconnected }),
+      // The SDK opens the devices again and reconnects; the adapter maps the video and sets the
+      // background effect again.
+      endpointDidConnect: () => Toast.show({ message: STRINGS.citrixEndpointReconnected }),
+      // The device controller keeps the adapter it was built with, so browser video needs a rejoin.
+      endpointDidConnectWithoutRedirection: () =>
+        Toast.show({ message: STRINGS.citrixEndpointLostRedirection, durationMs: 10000 }),
+    };
+    adapter.addObserver(this.citrixEndpointObserver);
   }
 
   private createStage(audioVideo: AudioVideoFacade, result: AuthenticateResult): void {

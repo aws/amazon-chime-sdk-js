@@ -4,6 +4,7 @@
 import {
   AudioInputDevice,
   AudioVideoFacade,
+  CitrixVDIAdapter,
   DefaultBrowserBehavior,
   Device,
   isAudioTransformDevice,
@@ -155,7 +156,8 @@ export default class DeviceManager {
     /** Transform devices need Web Audio enabled on the device controller. */
     private readonly webAudioEnabled: boolean,
     private readonly callbacks: DeviceManagerCallbacks,
-    private readonly elements: DeviceElements
+    private readonly elements: DeviceElements,
+    vdiAdapter?: CitrixVDIAdapter
   ) {
     this.audioInputSelect = new LinkedSelect(
       byId<HTMLSelectElement>(DEVICE_SETTINGS_IDS.audioInput)
@@ -196,12 +198,20 @@ export default class DeviceManager {
       this.cameraPicker,
     ];
     this.preJoinVoiceFocusSwitch = elements.voiceFocusSwitch;
-    this.camera = new LocalCamera(audioVideo, logger, config, callbacks, elements, {
-      isBot: () => this.isBot,
-      inMeeting: () => this.inMeeting,
-      pickerValue: () => this.videoInputSelect.value,
-      cameraIds: () => this.cameraDeviceIds,
-    });
+    this.camera = new LocalCamera(
+      audioVideo,
+      logger,
+      config,
+      callbacks,
+      elements,
+      {
+        isBot: () => this.isBot,
+        inMeeting: () => this.inMeeting,
+        pickerValue: () => this.videoInputSelect.value,
+        cameraIds: () => this.cameraDeviceIds,
+      },
+      vdiAdapter
+    );
     this.microphoneMenu = new Menu(elements.microphoneMenu, elements.microphoneMenuButton);
     this.cameraMenu = new Menu(elements.cameraMenu, elements.cameraMenuButton);
     this.microphoneMenu.onOpen(() => this.renderMicrophoneMenu());
