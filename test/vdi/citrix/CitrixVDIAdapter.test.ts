@@ -63,6 +63,17 @@ describe('CitrixVDIAdapter', () => {
     ).to.be.instanceOf(FakePeerConnection);
   });
 
+  describe('getTransceiversAsync', () => {
+    it('defers to the transceiver sync of the peer connection it created', () => {
+      const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+      const peer = adapter.createPeerConnection({}) as CitrixRTCPeerConnection;
+      const synced = Promise.resolve();
+      const transceiversSynced = sinon.stub(peer, 'transceiversSynced').returns(synced);
+      expect(adapter.getTransceiversAsync(peer)).to.equal(synced);
+      expect(transceiversSynced.calledOnce).to.be.true;
+    });
+  });
+
   describe('createAudioContext', () => {
     it('makes destinations on the endpoint Web Audio', () => {
       const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });

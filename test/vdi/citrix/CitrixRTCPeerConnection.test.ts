@@ -78,27 +78,81 @@ describe('CitrixRTCPeerConnection', () => {
       return { inner, peer };
     }
 
-    it('syncs the transceivers with the endpoint before it resolves', async () => {
+    it('resolves without waiting for the transceiver sync', async () => {
       let finishSync: (transceivers: RTCRtpTransceiver[]) => void;
       const { inner, peer } = innerWith(sinon.stub().resolves());
       inner.getTransceiversAsync.returns(new Promise(resolve => (finishSync = resolve)));
       const description = { type: 'offer', sdp: 'v=0' } as RTCSessionDescriptionInit;
-      let settled = false;
-      const done = peer.setLocalDescription(description).then(() => (settled = true));
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await peer.setLocalDescription(description);
       expect(inner.setLocalDescription.calledOnceWithExactly(description)).to.be.true;
       expect(inner.setLocalDescription.firstCall.thisValue).to.equal(inner);
       expect(inner.getTransceiversAsync.calledOnce).to.be.true;
       expect(inner.getTransceiversAsync.calledAfter(inner.setLocalDescription)).to.be.true;
-      expect(settled).to.be.false;
       finishSync([]);
-      await done;
     });
 
-    it('rejects without syncing when the UCSDK rejects the description', async () => {
+    it('rejects without starting the sync when the UCSDK rejects the description', async () => {
       const { inner, peer } = innerWith(sinon.stub().rejects(new Error('description')));
       await expect(peer.setLocalDescription({ type: 'offer' })).to.be.rejectedWith('description');
       expect(inner.getTransceiversAsync.called).to.be.false;
+    });
+  });
+
+  describe('transceiversSynced', () => {
+    function innerWith(getTransceiversAsync: sinon.SinonStub): {
+      inner: { setLocalDescription: sinon.SinonStub; getTransceiversAsync: sinon.SinonStub };
+      peer: CitrixRTCPeerConnection;
+    } {
+      const inner = {
+        addEventListener: sinon.stub(),
+        setLocalDescription: sinon.stub().resolves(),
+        getTransceiversAsync,
+      };
+      const peer = new CitrixRTCPeerConnection(inner as unknown as CitrixPeerConnection, adapter);
+      return { inner, peer };
+    }
+
+    it('resolves once the sync started by setLocalDescription resolves', async () => {
+      let finishSync: (transceivers: RTCRtpTransceiver[]) => void;
+      const { peer } = innerWith(
+        sinon.stub().returns(new Promise(resolve => (finishSync = resolve)))
+      );
+      await peer.setLocalDescription({ type: 'offer' });
+      let settled = false;
+      const done = peer.transceiversSynced().then(() => (settled = true));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(settled).to.be.false;
+      finishSync([]);
+      await done;
+      expect(settled).to.be.true;
+    });
+
+    it('rejects once the endpoint never answers the sync', async () => {
+      const clock = sinon.useFakeTimers();
+      try {
+        const { peer } = innerWith(sinon.stub().returns(new Promise(() => {})));
+        await peer.setLocalDescription({ type: 'offer' });
+        const result = expect(peer.transceiversSynced()).to.be.rejectedWith(
+          'CitrixVDIAdapter: syncing transceivers timed out after 15000 ms'
+        );
+        await clock.tickAsync(14999);
+        await clock.tickAsync(1);
+        await result;
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('rejects right away once the connection is retired, without waiting for the sync', async () => {
+      const { peer } = innerWith(sinon.stub().returns(new Promise(() => {})));
+      await peer.setLocalDescription({ type: 'offer' });
+      peer.retire();
+      await expect(peer.transceiversSynced()).to.be.rejectedWith('the connection was retired');
+    });
+
+    it('resolves before any setLocalDescription, so a caller with no connection yet is not stuck', async () => {
+      const { peer } = innerWith(sinon.stub());
+      await peer.transceiversSynced();
     });
   });
 

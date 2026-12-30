@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { withTimeout } from '../../utils/Utils';
 import CitrixRTCRtpSender from './CitrixRTCRtpSender';
 import CitrixRTCRtpTransceiver from './CitrixRTCRtpTransceiver';
 import { CitrixPeerConnection } from './CitrixUCSDK';
@@ -8,6 +9,8 @@ import CitrixVDIAdapter from './CitrixVDIAdapter';
 
 type Listener = EventListenerOrEventListenerObject;
 type Handler<E extends Event> = ((this: RTCPeerConnection, ev: E) => unknown) | null;
+
+const TRANSCEIVER_SYNC_TIMEOUT_MS = 15000;
 
 /** Returns the UCSDK object behind a wrapper, or the object itself. */
 export function unwrap<T>(x: T): T {
@@ -24,6 +27,9 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   private onsignalingstatechangeHandler: Handler<Event> = null;
   private readonly remoteStreams = new Set<MediaStream>();
   private isRetired = false;
+  // Resolves once the UCSDK has synced this connection's transceivers after the most recent
+  // `setLocalDescription`. Set by `setLocalDescription` itself; read by `transceiversSynced`.
+  private transceiverSync: Promise<void> = Promise.resolve();
 
   constructor(
     public readonly inner: CitrixPeerConnection,
@@ -318,13 +324,32 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   // Expected (WebRTC): every transceiver has its mid once setLocalDescription resolves. The SDK
   // reads it right away to know which transceiver carries which video.
   // Actual (UCSDK): the mid shows up a bit later, after the UCSDK syncs with the endpoint.
-  // Patch: also wait for getTransceiversAsync, which resolves after that sync.
+  // Patch: setLocalDescription itself no longer waits for that sync, so it does not delay
+  // whoever else is waiting on the connection, such as ICE gathering. Instead it starts the sync
+  // and remembers it, for `transceiversSynced` to wait on only where the mid is actually read.
   async setLocalDescription(...args: unknown[]): Promise<void> {
     if (this.isRetired) {
       throw this.retiredError();
     }
     await (this.inner.setLocalDescription as Forward<void>).apply(this.inner, args);
-    await this.inner.getTransceiversAsync();
+    this.transceiverSync = withTimeout(
+      this.inner.getTransceiversAsync().then(() => {}),
+      TRANSCEIVER_SYNC_TIMEOUT_MS,
+      'CitrixVDIAdapter: syncing transceivers'
+    );
+  }
+
+  /**
+   * Resolves once the UCSDK has synced the transceivers of the most recent
+   * `setLocalDescription`, or rejects after {@link TRANSCEIVER_SYNC_TIMEOUT_MS} if the endpoint
+   * never answers, such as while it is disconnected. Called by `CitrixVDIAdapter`'s
+   * `getTransceiversAsync`.
+   */
+  transceiversSynced(): Promise<void> {
+    if (this.isRetired) {
+      return Promise.reject(this.retiredError());
+    }
+    return this.transceiverSync;
   }
 
   setRemoteDescription(...args: unknown[]): Promise<void> {

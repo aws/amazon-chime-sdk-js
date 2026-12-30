@@ -67,6 +67,13 @@ export default class SubscribeAndReceiveSubscribeAckTask extends BaseTask {
       this.context.videoStreamIndex.integrateUplinkPolicyDecision([param]);
     }
 
+    // For a platform whose transceivers get their mid only after the SDK has read it, such as
+    // Citrix's, wait for the adapter to say the mid is in before fixing up the subscriptions.
+    const vdiAdapter = this.context.meetingSessionConfiguration.vdiAdapter;
+    if (vdiAdapter !== undefined && vdiAdapter.getTransceiversAsync !== undefined) {
+      await vdiAdapter.getTransceiversAsync(this.context.peer);
+    }
+
     // See comment above `fixUpSubscriptionOrder`
     const videoSubscriptions = this.fixUpSubscriptionOrder(
       localSdp,

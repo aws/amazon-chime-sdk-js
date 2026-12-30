@@ -76,6 +76,12 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     return peer;
   }
 
+  // `peer` is always the `CitrixRTCPeerConnection` this adapter's own `createPeerConnection`
+  // returned, so its `transceiversSynced` already has the promise to wait on.
+  getTransceiversAsync(peer: RTCPeerConnection): Promise<void> {
+    return (peer as CitrixRTCPeerConnection).transceiversSynced();
+  }
+
   // Expected (WebRTC): stop() and close() on something already gone do nothing.
   // Actual (UCSDK): an endpoint that connects again numbers its objects from the start, so a call
   // on an object from before acts on the new one with the same number, such as stopping the new

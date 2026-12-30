@@ -144,6 +144,64 @@ describe('SubscribeAndReceiveSubscribeAckTask', () => {
   });
 
   describe('run', () => {
+    {
+      it('waits for getTransceiversAsync before it reads the mid for a subscription', async () => {
+        context.peer = new RTCPeerConnection();
+        const getMidForStreamId = sinon.spy(context.transceiverController, 'getMidForStreamId');
+        const getTransceiversAsync = sinon.stub().resolves();
+        context.meetingSessionConfiguration.vdiAdapter = {
+          name: 'TestVDIAdapter',
+          getTransceiversAsync,
+        };
+
+        await clock.tickAsync(behavior.asyncWaitMs + 10);
+        expect(context.signalingClient.ready()).to.equal(true);
+
+        const task = new SubscribeAndReceiveSubscribeAckTask(context);
+        setTimeout(() => webSocketAdapter.send(subscribeAckBuffer), waitTimeMs);
+        const taskPromise = task.run();
+        await clock.tickAsync(waitTimeMs + 10);
+        await taskPromise;
+
+        expect(getTransceiversAsync.calledOnceWithExactly(context.peer)).to.be.true;
+        expect(getMidForStreamId.called).to.be.true;
+        expect(getMidForStreamId.calledAfter(getTransceiversAsync)).to.be.true;
+      });
+
+      it('does not wait when the adapter has no getTransceiversAsync', async () => {
+        context.meetingSessionConfiguration.vdiAdapter = { name: 'TestVDIAdapter' };
+
+        await clock.tickAsync(behavior.asyncWaitMs + 10);
+        expect(context.signalingClient.ready()).to.equal(true);
+
+        const task = new SubscribeAndReceiveSubscribeAckTask(context);
+        setTimeout(() => webSocketAdapter.send(subscribeAckBuffer), waitTimeMs);
+        const taskPromise = task.run();
+        await clock.tickAsync(waitTimeMs + 10);
+        await taskPromise;
+      });
+
+      it('fails the task instead of subscribing when the sync times out or the peer was retired', async () => {
+        context.peer = new RTCPeerConnection();
+        context.meetingSessionConfiguration.vdiAdapter = {
+          name: 'TestVDIAdapter',
+          getTransceiversAsync: sinon.stub().rejects(new Error('the connection was retired')),
+        };
+
+        await clock.tickAsync(behavior.asyncWaitMs + 10);
+        expect(context.signalingClient.ready()).to.equal(true);
+
+        const task = new SubscribeAndReceiveSubscribeAckTask(context);
+        try {
+          await task.run();
+          expect(false).to.equal(true);
+        } catch (error) {
+          expect((error as Error).message).to.equal('the connection was retired');
+        }
+        expect((context.signalingClient as TestSignalingClient).settings).to.be.undefined;
+      });
+    }
+
     it('can subscribe SdkSubscribeAckFrame', async () => {
       await clock.tickAsync(behavior.asyncWaitMs + 10);
       expect(context.signalingClient.ready()).to.equal(true);
