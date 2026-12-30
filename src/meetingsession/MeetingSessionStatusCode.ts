@@ -207,6 +207,12 @@ export enum MeetingSessionStatusCode {
    * will attempt to reconnect without transforms.
    */
   EncodedTransformManagerFailed,
+
+  /**
+   * The VDI endpoint that runs the meeting's media connected again, so the SDK reconnects the
+   * meeting through it.
+   */
+  VDIEndpointReconnected,
 }
 
 export default MeetingSessionStatusCode;

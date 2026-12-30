@@ -1,6 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
+
+/** @internal Tracks from an endpoint that has disconnected since; see `CitrixVDIAdapter`. */
+export const retiredTracks = new WeakSet<MediaStreamTrack>();
+
 /**
  * @internal
  * The browser `RTCRtpSender` API over a UCSDK sender.
@@ -8,7 +13,10 @@
 export default class CitrixRTCRtpSender implements RTCRtpSender {
   private pending: { track: MediaStreamTrack | null; done: Promise<void> } | null = null;
 
-  constructor(public readonly inner: RTCRtpSender) {}
+  constructor(
+    public readonly inner: RTCRtpSender,
+    private readonly peer: CitrixRTCPeerConnection
+  ) {}
 
   // Expected (WebRTC): replacing a track with the one already there, or with null when there is
   // no track, does nothing. The SDK makes these calls on every session update.
@@ -18,6 +26,13 @@ export default class CitrixRTCRtpSender implements RTCRtpSender {
   // Patch: skip calls that change nothing. While a replacement is still running, compare with the
   // track we last asked for, because the sender still reports the old one.
   replaceTrack(track: MediaStreamTrack | null): Promise<void> {
+    if (this.peer.retired) {
+      return Promise.resolve();
+    }
+    // The new endpoint knows a track from before the disconnect as some other object.
+    if (track && retiredTracks.has(track)) {
+      track = null;
+    }
     const pending = this.pending;
     const current = pending ? pending.track?.id : this.inner.track?.id;
     if (track ? !!current && track.id === current : !current) {
@@ -64,6 +79,9 @@ export default class CitrixRTCRtpSender implements RTCRtpSender {
   }
 
   setParameters(parameters: RTCRtpSendParameters, options?: RTCSetParameterOptions): Promise<void> {
+    if (this.peer.retired) {
+      return Promise.resolve();
+    }
     return this.inner.setParameters(parameters, options);
   }
 

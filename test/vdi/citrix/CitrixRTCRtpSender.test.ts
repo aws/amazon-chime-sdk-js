@@ -4,10 +4,12 @@
 import * as chai from 'chai';
 import * as sinon from 'sinon';
 
-import CitrixRTCRtpSender from '../../../src/vdi/citrix/CitrixRTCRtpSender';
+import CitrixRTCPeerConnection from '../../../src/vdi/citrix/CitrixRTCPeerConnection';
+import CitrixRTCRtpSender, { retiredTracks } from '../../../src/vdi/citrix/CitrixRTCRtpSender';
 
 describe('CitrixRTCRtpSender', () => {
   const expect: Chai.ExpectStatic = chai.expect;
+  const livePeer = { retired: false } as CitrixRTCPeerConnection;
 
   it('forwards to the UCSDK sender', async () => {
     const inner = {
@@ -21,7 +23,7 @@ describe('CitrixRTCRtpSender', () => {
       setParameters: sinon.stub().resolves(),
       setStreams: sinon.stub(),
     };
-    const sender = new CitrixRTCRtpSender(inner as unknown as RTCRtpSender);
+    const sender = new CitrixRTCRtpSender(inner as unknown as RTCRtpSender, livePeer);
     await sender.replaceTrack(null);
     expect(inner.replaceTrack.calledOnceWith(null)).to.be.true;
     inner.replaceTrack.resetHistory();
@@ -49,14 +51,41 @@ describe('CitrixRTCRtpSender', () => {
       .forEach(stub => expect((stub as sinon.SinonStub).alwaysCalledOn(inner)).to.be.true);
   });
 
+  it('reaches the UCSDK no more once its connection is retired', async () => {
+    const inner = {
+      track: { id: 'track' },
+      replaceTrack: sinon.stub(),
+      setParameters: sinon.stub(),
+    };
+    const sender = new CitrixRTCRtpSender(
+      inner as unknown as RTCRtpSender,
+      {
+        retired: true,
+      } as CitrixRTCPeerConnection
+    );
+    await sender.replaceTrack(null);
+    await sender.setParameters({} as RTCRtpSendParameters);
+    expect(inner.replaceTrack.called).to.be.false;
+    expect(inner.setParameters.called).to.be.false;
+  });
+
   describe('replaceTrack', () => {
     function senderWith(track: { id?: string } | null): {
       inner: { track: { id?: string } | null; replaceTrack: sinon.SinonStub };
       sender: CitrixRTCRtpSender;
     } {
       const inner = { track, replaceTrack: sinon.stub().resolves() };
-      return { inner, sender: new CitrixRTCRtpSender(inner as unknown as RTCRtpSender) };
+      const sender = new CitrixRTCRtpSender(inner as unknown as RTCRtpSender, livePeer);
+      return { inner, sender };
     }
+
+    it('sends no track from before an endpoint disconnect', async () => {
+      const { inner, sender } = senderWith({ id: 'current' });
+      const retired = { id: 'old' } as MediaStreamTrack;
+      retiredTracks.add(retired);
+      await sender.replaceTrack(retired);
+      expect(inner.replaceTrack.calledOnceWithExactly(null)).to.be.true;
+    });
 
     it('skips a null track on a sender with no track', async () => {
       const { inner, sender } = senderWith(null);

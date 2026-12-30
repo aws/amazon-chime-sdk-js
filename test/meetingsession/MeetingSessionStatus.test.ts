@@ -42,6 +42,7 @@ describe('MeetingSessionStatus', () => {
     MeetingSessionStatusCode.AudioDisconnectAudio,
     MeetingSessionStatusCode.SignalingChannelClosedUnexpectedly,
     MeetingSessionStatusCode.EncodedTransformManagerFailed,
+    MeetingSessionStatusCode.VDIEndpointReconnected,
   ];
 
   describe('isFailure', () => {

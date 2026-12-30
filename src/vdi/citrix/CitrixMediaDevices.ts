@@ -1,19 +1,28 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { withTimeout } from '../../utils/Utils';
 import CitrixVDIAdapter from './CitrixVDIAdapter';
+
+// Bounds a call to the UCSDK, an RPC to the endpoint rather than a native browser API, which can
+// otherwise stay pending indefinitely, such as reopening a device right as the endpoint
+// disconnects again.
+const GET_USER_MEDIA_TIMEOUT_MS = 15000;
 
 /** Opens and lists the devices on the Citrix endpoint through the UCSDK. */
 export default class CitrixMediaDevices implements Pick<
   MediaDevices,
   'getUserMedia' | 'enumerateDevices'
 > {
-  constructor(private adapter: CitrixVDIAdapter) {}
+  constructor(
+    private adapter: CitrixVDIAdapter,
+    private onStream?: (stream: MediaStream) => void
+  ) {}
 
   /**
    * Video is limited to the requested size and to the endpoint's `maxOutgoingResolution`.
    */
-  getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream> {
+  async getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream> {
     this.adapter.logger?.info('CitrixVDIAdapter: media captured on the endpoint');
     const video = convertVideoConstraints(
       constraints.video,
@@ -22,7 +31,13 @@ export default class CitrixMediaDevices implements Pick<
     if (video !== undefined) {
       constraints = { ...constraints, video };
     }
-    return this.adapter.ucsdk.getUserMedia(constraints);
+    const stream = await withTimeout(
+      this.adapter.ucsdk.getUserMedia(constraints),
+      GET_USER_MEDIA_TIMEOUT_MS,
+      'CitrixVDIAdapter: getUserMedia'
+    );
+    this.onStream?.(stream);
+    return stream;
   }
 
   enumerateDevices(): Promise<MediaDeviceInfo[]> {

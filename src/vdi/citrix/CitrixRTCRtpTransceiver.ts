@@ -29,7 +29,14 @@ export default class CitrixRTCRtpTransceiver implements RTCRtpTransceiver {
     return this.inner.direction;
   }
 
+  // Expected (WebRTC): a transceiver on a closed connection no longer negotiates anything.
+  // Actual (UCSDK): a retired connection is not closed, because close() would reach the new
+  // endpoint, so without this check its transceivers would still reach it. See
+  // CitrixRTCPeerConnection and CitrixVDIAdapter.
   set direction(direction: RTCRtpTransceiverDirection) {
+    if (this.peer.retired) {
+      return;
+    }
     this.inner.direction = direction;
   }
 
@@ -38,10 +45,16 @@ export default class CitrixRTCRtpTransceiver implements RTCRtpTransceiver {
   }
 
   setCodecPreferences(codecs: RTCRtpCodec[]): void {
+    if (this.peer.retired) {
+      return;
+    }
     this.inner.setCodecPreferences(codecs);
   }
 
   stop(): void {
+    if (this.peer.retired) {
+      return;
+    }
     this.inner.stop();
   }
 }

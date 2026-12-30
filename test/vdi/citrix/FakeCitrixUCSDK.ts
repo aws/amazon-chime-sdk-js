@@ -16,6 +16,7 @@ export function citrixStream(): MediaStream {
 
 export class FakePeerConnection {
   constructor(public configuration: RTCConfiguration) {}
+  addEventListener(): void {}
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
