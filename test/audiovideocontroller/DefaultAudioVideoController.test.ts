@@ -3895,6 +3895,190 @@ describe('DefaultAudioVideoController', () => {
       await stop();
       await audioVideoController.removeObserver(observer);
     });
+
+    describe('video constraint', () => {
+      function makeVideoStream(): MediaStream {
+        const stream = new MediaStream();
+        const track = new MediaStreamTrack();
+        // @ts-ignore
+        track.kind = 'video';
+        stream.addTrack(track);
+        return stream;
+      }
+
+      async function startLocalVideo(): Promise<void> {
+        await start();
+        audioVideoController.videoTileController.startLocalVideoTile();
+        await sendICEEventAndSubscribeAckFrame();
+      }
+
+      function spyOnSetVideoInput(): sinon.SinonSpy {
+        return sinon.spy(
+          // @ts-ignore
+          audioVideoController.meetingSessionContext.transceiverController,
+          'setVideoInput'
+        );
+      }
+
+      async function replaceLocalVideo(stream: MediaStream): Promise<void> {
+        const replacePromise = audioVideoController.replaceLocalVideo(stream);
+        await tick(defaultDelay);
+        await replacePromise;
+      }
+
+      it('caps a new video track to the meeting maximum before sending it', async () => {
+        domMockBehavior.mediaStreamTrackSettings = { width: 1920, height: 1080, deviceId: '' };
+        await startLocalVideo();
+        const stream = makeVideoStream();
+        const track = stream.getVideoTracks()[0];
+        const constraintApplied = sinon.spy();
+        const applyConstraintsStub: sinon.SinonStub = sinon
+          .stub(track, 'applyConstraints')
+          .callsFake(() => Promise.resolve().then(constraintApplied));
+        const setVideoInputSpy = spyOnSetVideoInput();
+
+        await replaceLocalVideo(stream);
+
+        sinon.assert.calledOnceWithExactly(applyConstraintsStub, {
+          resizeMode: { ideal: 'none' },
+          width: { max: 1280 },
+          height: { max: 720 },
+          frameRate: { ideal: 15, max: 30 },
+        });
+        sinon.assert.callOrder(constraintApplied, setVideoInputSpy);
+        sinon.assert.calledOnceWithExactly(setVideoInputSpy, track);
+        await stop();
+      });
+
+      it('caps a new content share track to the content share maximum', async () => {
+        configuration.credentials.attendeeId = `${defaultAttendeeId}#content`;
+        configuration.attendeePresenceTimeoutMs = 0;
+        domMockBehavior.mediaStreamTrackSettings = { width: 2560, height: 1440, deviceId: '' };
+        await startLocalVideo();
+        const stream = makeVideoStream();
+        const applyConstraintsSpy: sinon.SinonSpy = sinon.spy(
+          stream.getVideoTracks()[0],
+          'applyConstraints'
+        );
+
+        await replaceLocalVideo(stream);
+
+        sinon.assert.calledOnceWithExactly(applyConstraintsSpy, {
+          resizeMode: { ideal: 'none' },
+          width: { max: 1920 },
+          height: { max: 1080 },
+          frameRate: { ideal: 15, max: 30 },
+        });
+        await stop();
+      });
+
+      it('logs a warning and still sends the new track when the constraint is rejected', async () => {
+        domMockBehavior.mediaStreamTrackSettings = { width: 1920, height: 1080, deviceId: '' };
+        await startLocalVideo();
+        const stream = makeVideoStream();
+        const track = stream.getVideoTracks()[0];
+        sinon.stub(track, 'applyConstraints').rejects(new Error('OverconstrainedError'));
+        const warnSpy = sinon.spy(audioVideoController.logger, 'warn');
+        const setVideoInputSpy = spyOnSetVideoInput();
+
+        await replaceLocalVideo(stream);
+
+        sinon.assert.calledWith(
+          warnSpy,
+          'Could not apply constraint for video track (content = false)'
+        );
+        sinon.assert.calledOnceWithExactly(setVideoInputSpy, track);
+        await stop();
+      });
+
+      it('does not constrain a new track already within the meeting maximum', async () => {
+        domMockBehavior.mediaStreamTrackSettings = { width: 1280, height: 720, deviceId: '' };
+        await startLocalVideo();
+        const stream = makeVideoStream();
+        const track = stream.getVideoTracks()[0];
+        const applyConstraintsSpy = sinon.spy(track, 'applyConstraints');
+        const setVideoInputSpy = spyOnSetVideoInput();
+
+        await replaceLocalVideo(stream);
+
+        sinon.assert.notCalled(applyConstraintsSpy);
+        sinon.assert.calledOnceWithExactly(setVideoInputSpy, track);
+        await stop();
+      });
+
+      function delayConstraint(track: MediaStreamTrack): () => void {
+        let applyConstraint: () => void;
+        sinon
+          .stub(track, 'applyConstraints')
+          .returns(new Promise<void>(resolve => (applyConstraint = resolve)));
+        return () => applyConstraint();
+      }
+
+      it('sends only the latest video input when an earlier one is still being constrained', async () => {
+        domMockBehavior.mediaStreamTrackSettings = { width: 1920, height: 1080, deviceId: '' };
+        await startLocalVideo();
+        const streamA = makeVideoStream();
+        const finishConstraintA = delayConstraint(streamA.getVideoTracks()[0]);
+        const streamB = makeVideoStream();
+        const trackB = streamB.getVideoTracks()[0];
+        sinon.stub(trackB, 'getSettings').returns({ width: 1280, height: 720, frameRate: 15 });
+        const setVideoInputSpy = spyOnSetVideoInput();
+
+        const replaceA = audioVideoController.replaceLocalVideo(streamA);
+        await replaceLocalVideo(streamB);
+        finishConstraintA();
+        await tick(defaultDelay);
+        await replaceA;
+
+        sinon.assert.calledOnceWithExactly(setVideoInputSpy, trackB);
+        // @ts-ignore
+        expect(audioVideoController.meetingSessionContext.activeVideoInput).to.equal(streamB);
+        expect(
+          audioVideoController.videoTileController.getLocalVideoTile().state().boundVideoStream
+        ).to.equal(streamB);
+        await stop();
+      });
+
+      it('does not send a video input when the local video tile stops while it is being constrained', async () => {
+        domMockBehavior.mediaStreamTrackSettings = { width: 1920, height: 1080, deviceId: '' };
+        await startLocalVideo();
+        const stream = makeVideoStream();
+        const track = stream.getVideoTracks()[0];
+        const finishConstraint = delayConstraint(track);
+        const setVideoInputSpy = spyOnSetVideoInput();
+
+        const replacePromise = audioVideoController.replaceLocalVideo(stream);
+        audioVideoController.videoTileController.stopLocalVideoTile();
+        await tick(defaultDelay);
+        finishConstraint();
+        await tick(defaultDelay);
+        await replacePromise;
+
+        sinon.assert.neverCalledWith(setVideoInputSpy, track);
+        // @ts-ignore
+        expect(audioVideoController.meetingSessionContext.activeVideoInput).to.not.equal(stream);
+        await stop();
+      });
+
+      it('does not send a video input when the meeting stops while it is being constrained', async () => {
+        domMockBehavior.mediaStreamTrackSettings = { width: 1920, height: 1080, deviceId: '' };
+        await startLocalVideo();
+        const stream = makeVideoStream();
+        const track = stream.getVideoTracks()[0];
+        const finishConstraint = delayConstraint(track);
+        const setVideoInputSpy = spyOnSetVideoInput();
+
+        const replacePromise = audioVideoController.replaceLocalVideo(stream);
+        await stop();
+        finishConstraint();
+        await tick(defaultDelay);
+        await replacePromise;
+
+        sinon.assert.neverCalledWith(setVideoInputSpy, track);
+        // @ts-ignore
+        expect(audioVideoController.meetingSessionContext.activeVideoInput).to.be.undefined;
+      });
+    });
   });
 
   describe('replaceLocalAudio', () => {

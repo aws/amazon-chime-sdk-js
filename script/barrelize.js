@@ -94,6 +94,7 @@ const ignoredTypes = [
 
   // Ignore utils
   'Utils',
+  'mediaConstraints',
 ];
 
 walk('src')

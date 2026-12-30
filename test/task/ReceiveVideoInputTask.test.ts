@@ -215,9 +215,11 @@ describe('ReceiveVideoInputTask', () => {
       });
       context.meetingSessionConfiguration.meetingFeatures.videoMaxResolution =
         VideoQualitySettings.VideoResolutionHD;
+      const applyConstraintsSpy = sinon.spy(MediaStreamTrack.prototype, 'applyConstraints');
       const task = new ReceiveVideoInputTask(context);
       await task.run();
       assert.exists(context.activeVideoInput);
+      sinon.assert.notCalled(applyConstraintsSpy);
     });
 
     it('will apply constraint if exceeds limit', async () => {
@@ -239,9 +241,19 @@ describe('ReceiveVideoInputTask', () => {
       });
       context.meetingSessionConfiguration.meetingFeatures.contentMaxResolution =
         VideoQualitySettings.VideoResolutionFHD;
+      const applyConstraintsSpy: sinon.SinonSpy = sinon.spy(
+        MediaStreamTrack.prototype,
+        'applyConstraints'
+      );
       const task = new ReceiveVideoInputTask(context);
       await task.run();
       assert.exists(context.activeVideoInput);
+      sinon.assert.calledOnceWithExactly(applyConstraintsSpy, {
+        resizeMode: { ideal: 'none' },
+        width: { max: 1920 },
+        height: { max: 1080 },
+        frameRate: { ideal: 15, max: 30 },
+      });
     });
 
     it('will throw error if apply content constraint failed', async () => {
@@ -264,9 +276,40 @@ describe('ReceiveVideoInputTask', () => {
       });
       context.meetingSessionConfiguration.meetingFeatures.contentMaxResolution =
         VideoQualitySettings.VideoResolutionFHD;
+      const warnSpy = sinon.spy(context.logger, 'warn');
       const task = new ReceiveVideoInputTask(context);
       await task.run();
       assert.exists(context.activeVideoInput);
+      sinon.assert.calledWith(
+        warnSpy,
+        'Could not apply constraint for video track (content = true)'
+      );
+    });
+
+    it('will wait for the video constraint to be applied', async () => {
+      domMockBehavior.mediaStreamTrackSettings = {
+        width: 1920,
+        height: 1080,
+        deviceId: '',
+      };
+      let constraintApplied = false;
+      sinon.stub(MediaStreamTrack.prototype, 'applyConstraints').callsFake(
+        () =>
+          new Promise<void>(resolve =>
+            setTimeout(() => {
+              constraintApplied = true;
+              resolve();
+            }, 0)
+          )
+      );
+      context.videoTileController.startLocalVideoTile();
+      context.mediaStreamBroker = new MockMediaStreamBroker({
+        acquireVideoInputDeviceSucceeds: true,
+        useMockedVideoStream: true,
+      });
+      const task = new ReceiveVideoInputTask(context);
+      await task.run();
+      expect(constraintApplied).to.be.true;
     });
 
     it('will throw error if apply video constraint failed', async () => {
