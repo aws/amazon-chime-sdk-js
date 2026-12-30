@@ -15,6 +15,7 @@ import StatsCollector from '../statscollector/StatsCollector';
 import PromiseQueue from '../utils/PromiseQueue';
 import { Maybe } from '../utils/Types';
 import VDIAdapter from '../vdi/VDIAdapter';
+import VDIAdapterObserver from '../vdi/VDIAdapterObserver';
 import DefaultVideoTransformDevice from '../videoframeprocessor/DefaultVideoTransformDevice';
 import DefaultVideoTile from '../videotile/DefaultVideoTile';
 import AudioInputDevice from './AudioInputDevice';
@@ -76,6 +77,25 @@ export default class DefaultDeviceController
   private readonly useWebAudio: boolean = false;
   private readonly useMediaConstraintsFallback: boolean = true;
 
+  private readonly videoPreviewElements = new Set<HTMLVideoElement>();
+  private vdiEndpointDisconnected = false;
+  // Counts disconnects, so a reopen left over from an earlier one does not clear
+  // vdiEndpointDisconnected after a later disconnect it was never for.
+  private vdiDisconnectGeneration = 0;
+  private readonly vdiAdapterObserver: VDIAdapterObserver = {
+    endpointDidDisconnect: () => {
+      this.vdiEndpointDisconnected = true;
+      this.vdiDisconnectGeneration++;
+    },
+    endpointDidConnect: () => {
+      this.reopenInputsOnVDIEndpoint(this.vdiDisconnectGeneration).catch(error =>
+        this.logger.error(`could not open the devices again on the VDI endpoint: ${error}`)
+      );
+    },
+    endpointDidConnectWithoutRedirection: () => {
+      this.vdiEndpointDisconnected = false;
+    },
+  };
   private audioInputTaskQueue: PromiseQueue = new PromiseQueue();
   private videoInputTaskQueue: PromiseQueue = new PromiseQueue();
 
@@ -143,6 +163,7 @@ export default class DefaultDeviceController
       vdiAdapter,
     } = options || {};
     this.vdiAdapter = vdiAdapter;
+    vdiAdapter?.addObserver?.(this.vdiAdapterObserver);
     this.useWebAudio = enableWebAudio;
     this.useMediaConstraintsFallback = useMediaConstraintsFallback;
 
@@ -225,6 +246,7 @@ export default class DefaultDeviceController
   async destroy(): Promise<void> {
     // Remove device change callbacks.
     this.stopWatchingDeviceChanges();
+    this.vdiAdapter?.removeObserver?.(this.vdiAdapterObserver);
 
     // Deselect any audio input devices and throw away the streams.
     // Discard the current video device, if there is one.
@@ -567,6 +589,7 @@ export default class DefaultDeviceController
       return;
     }
     this.vdiAdapter?.bindVideoElement?.(element);
+    this.videoPreviewElements.add(element);
     DefaultVideoTile.connectVideoStreamToVideoElement(
       this.chosenVideoTransformDevice
         ? this.chosenVideoTransformDevice.outputMediaStream
@@ -580,6 +603,7 @@ export default class DefaultDeviceController
   stopVideoPreviewForVideoInput(element: HTMLVideoElement): void {
     DefaultVideoTile.disconnectVideoStreamFromVideoElement(element, false);
     this.vdiAdapter?.unbindVideoElement?.(element);
+    this.videoPreviewElements.delete(element);
     this.trace('stopVideoPreviewForVideoInput', element.id);
   }
 
@@ -714,13 +738,22 @@ export default class DefaultDeviceController
     this.chosenVideoTransformDevice = null;
   }
 
-  private stopTracksAndRemoveCallbacks(kind: 'video' | 'audio'): void {
+  // `closeSilentAudioContext` defaults to true for every ordinary stop. The VDI endpoint reopen
+  // path passes false when the kind being stopped is audio and the replacement it already has in
+  // hand came from `createEmptyAudioStream()`: that call already retired the old context (its own
+  // entry closes whatever was there before creating the new one), so `vdiSilentAudioContext` at
+  // this point holds the NEW context, not the one being torn down -- closing it here would close
+  // the replacement instead of doing nothing.
+  private stopTracksAndRemoveCallbacks(
+    kind: 'video' | 'audio',
+    closeSilentAudioContext: boolean = true
+  ): void {
     const activeDevice = this.activeDevices[kind];
 
     // Just-in-case error handling.
     /* istanbul ignore if */
     if (!activeDevice) {
-      if (kind === 'audio') {
+      if (kind === 'audio' && closeSilentAudioContext) {
         this.closeVDISilentAudioContext();
       }
       return;
@@ -752,7 +785,7 @@ export default class DefaultDeviceController
       delete activeDevice.trackUnmuteCallback;
       delete this.activeDevices[kind];
     }
-    if (kind === 'audio') {
+    if (kind === 'audio' && closeSilentAudioContext) {
       this.closeVDISilentAudioContext();
     }
   }
@@ -932,7 +965,8 @@ export default class DefaultDeviceController
 
   private alreadyHandlingDeviceChange = false;
   private async handleDeviceChange(): Promise<void> {
-    if (this.deviceInfoCache === null) {
+    // A disconnected VDI endpoint lists no devices; changes are reported once it is back.
+    if (this.deviceInfoCache === null || this.vdiEndpointDisconnected) {
       return;
     }
     if (this.alreadyHandlingDeviceChange) {
@@ -945,7 +979,13 @@ export default class DefaultDeviceController
     const oldAudioInputDevices = this.listCachedDevicesOfKind('audioinput');
     const oldVideoInputDevices = this.listCachedDevicesOfKind('videoinput');
     const oldAudioOutputDevices = this.listCachedDevicesOfKind('audiooutput');
-    await this.updateDeviceInfoCacheFromBrowser();
+    try {
+      await this.updateDeviceInfoCacheFromBrowser();
+    } catch (error) {
+      // Otherwise this stays true forever and every later device change is ignored.
+      this.alreadyHandlingDeviceChange = false;
+      throw error;
+    }
     const newAudioInputDevices = this.listCachedDevicesOfKind('audioinput');
     const newVideoInputDevices = this.listCachedDevicesOfKind('videoinput');
     const newAudioOutputDevices = this.listCachedDevicesOfKind('audiooutput');
@@ -1060,6 +1100,16 @@ export default class DefaultDeviceController
     /* istanbul ignore next */
     // @ts-ignore
     return !!streamId && streamId === selection?.constraints?.video?.streamId;
+  }
+
+  // True for the fake constraint getMediaStreamConstraints creates for an application-supplied
+  // MediaStream, which carries no real deviceId.
+  private hasStreamIdConstraint(
+    kind: 'audio' | 'video',
+    constraints: MediaStreamConstraints | null
+  ): boolean {
+    // @ts-ignore
+    return !!constraints?.[kind]?.streamId;
   }
 
   private hasSameGroupId(groupId: string, kind: string, device: Device): boolean {
@@ -1285,6 +1335,98 @@ export default class DefaultDeviceController
       return error.message;
     }
     return 'UnknownError';
+  }
+
+  // A VDI endpoint that connects again has a new media engine, so the streams it gave before
+  // carry nothing. Open the same devices again and publish them.
+  private async reopenInputsOnVDIEndpoint(generation: number): Promise<void> {
+    try {
+      // The microphone and camera are independent devices: something failing past the
+      // getUserMedia step for one (that step's own failure is already handled inside
+      // reopenInputOnVDIEndpoint) must not leave the other on its old, dead engine.
+      await this.reopenInputOnVDIEndpoint('audio').catch(error =>
+        this.logger.error(`could not open the audio input again on the VDI endpoint: ${error}`)
+      );
+      await this.reopenInputOnVDIEndpoint('video');
+    } finally {
+      // A later disconnect that arrived while this was running gets its own reopen; let that
+      // one clear the flag instead, so this one does not report devices while still away.
+      if (generation === this.vdiDisconnectGeneration) {
+        this.vdiEndpointDisconnected = false;
+      }
+      await this.handleDeviceChange();
+    }
+  }
+
+  private async reopenInputOnVDIEndpoint(kind: 'audio' | 'video'): Promise<void> {
+    let queue = this.audioInputTaskQueue;
+    if (kind === 'video') {
+      queue = this.videoInputTaskQueue;
+    }
+    let lostDeviceId: string | undefined;
+    let lost = false;
+    await queue.add(async () => {
+      const activeDevice = this.activeDevices[kind];
+      if (!activeDevice) {
+        return;
+      }
+      const deviceId = this.getMediaTrackSettings(activeDevice.stream)?.deviceId;
+      // An application-supplied MediaStream has no real deviceId: chooseInputIntrinsicDevice
+      // stored its stream id as a fake constraint, which getUserMedia does not understand and
+      // would silently answer with the endpoint's default device instead. There is no way to
+      // reopen the application's own stream, so this is lost the same way a removed device is.
+      if (this.hasStreamIdConstraint(kind, activeDevice.constraints)) {
+        lost = true;
+        lostDeviceId = deviceId;
+        return;
+      }
+      const newDevice = new DeviceSelection();
+      newDevice.constraints = activeDevice.constraints;
+      this.logger.info(`opening the ${kind} input again on the VDI endpoint`);
+      try {
+        if (activeDevice.constraints === null) {
+          newDevice.stream = this.createEmptyAudioStream();
+        } else {
+          newDevice.stream = await this.mediaDevices.getUserMedia(activeDevice.constraints);
+        }
+      } catch (error) {
+        this.logger.error(`could not open the ${kind} input again: ${this.getErrorMessage(error)}`);
+        lost = true;
+        lostDeviceId = deviceId;
+        return;
+      }
+      // Only now, with the replacement in hand: the meeting's own reconnect also runs while this
+      // is away, and it reads activeDevices directly, not through this queue; clearing it before
+      // the round trip above left it finding no device and stopping the local tile for good. The
+      // old tracks are already retired, so stopping them late reaches nothing. When the
+      // replacement is the VDI silent stream, createEmptyAudioStream() above already closed the
+      // old context as part of making the new one, so this must not also close the context the
+      // new stream now depends on.
+      this.stopTracksAndRemoveCallbacks(kind, activeDevice.constraints !== null);
+      await this.handleNewInputDevice(kind, newDevice);
+      // The new track starts enabled.
+      if (kind === 'audio' && this.muted) {
+        this.muteLocalAudioInputStream();
+      }
+      this.publishReopenedInput(kind);
+    });
+    if (lost) {
+      await this.handleDeviceStreamEnded(kind, lostDeviceId);
+    }
+  }
+
+  private publishReopenedInput(kind: 'audio' | 'video'): void {
+    const stream = this.activeDevices[kind].stream;
+    if (kind === 'video') {
+      for (const element of this.videoPreviewElements) {
+        DefaultVideoTile.connectVideoStreamToVideoElement(stream, element, true);
+      }
+      this.publishVideoInputDidChangeEvent(stream);
+    } else if (this.useWebAudio) {
+      this.attachAudioInputStreamToAudioContext(stream);
+    } else {
+      this.publishAudioInputDidChangeEvent(stream);
+    }
   }
 
   private async handleNewInputDevice(

@@ -3,6 +3,7 @@
 
 import {
   AudioVideoFacade,
+  CitrixVDIAdapter,
   DefaultVideoTransformDevice,
   Device,
   Logger,
@@ -20,6 +21,7 @@ import {
   backgroundSettings,
   BackgroundStatus,
 } from './BackgroundEffect';
+import { citrixBackgroundEffect } from './CitrixVideo';
 import type { VideoQuality } from './DeviceManager';
 import type { DeviceKind } from './devicePermissions';
 import { DEVICE_SETTINGS_IDS } from './DeviceSettings';
@@ -80,7 +82,8 @@ export default class LocalCamera {
     private readonly config: MeetingConfig,
     private readonly callbacks: LocalCameraCallbacks,
     elements: { previewVideo: HTMLVideoElement; previewPlaceholder: HTMLElement },
-    private readonly context: LocalCameraContext
+    private readonly context: LocalCameraContext,
+    private readonly vdiAdapter?: CitrixVDIAdapter
   ) {
     this.previewVideo = elements.previewVideo;
     this.previewPlaceholder = elements.previewPlaceholder;
@@ -98,7 +101,22 @@ export default class LocalCamera {
 
   /** Queued, so a processor still being created gets the change too. */
   updateBackground(): void {
+    if (this.endpointHasBackgroundEffects) {
+      void this.enqueueVideo(() => this.setEndpointBackgroundEffect()).catch(error =>
+        this.callbacks.onError(error as Error, 'applying the background effect')
+      );
+      return;
+    }
     void this.enqueueVideo(async () => this.background.update(this.backgroundSettings));
+  }
+
+  /** Under Citrix video redirection the endpoint camera applies the effect, not the browser. */
+  private get endpointHasBackgroundEffects(): boolean {
+    return this.vdiAdapter?.supportsBackgroundEffects === true;
+  }
+
+  private setEndpointBackgroundEffect(): Promise<void> {
+    return this.vdiAdapter!.setBackgroundEffect(citrixBackgroundEffect(this.backgroundSettings));
   }
 
   backgroundStatus(customStatsReports: { [field: string]: unknown }[]): BackgroundStatus {
@@ -244,6 +262,11 @@ export default class LocalCamera {
   }
 
   private async withOptionalFilter(innerDevice: Device): Promise<VideoInputDevice> {
+    if (this.endpointHasBackgroundEffects) {
+      // Set before the camera opens, so the customer never sees the camera without it.
+      await this.setEndpointBackgroundEffect();
+      return innerDevice;
+    }
     const settings = this.backgroundSettings;
     if (settings.effect === 'none') {
       return innerDevice;
@@ -282,6 +305,11 @@ export default class LocalCamera {
       }
       const preview = !this.context.inMeeting();
       try {
+        if (this.endpointHasBackgroundEffects) {
+          await this.setEndpointBackgroundEffect();
+          this.callbacks.onVideoFilterChanged(effect);
+          return;
+        }
         if (effect !== 'none' && this.videoTransformDevice && this.background.running) {
           this.background.update(this.backgroundSettings);
         } else if (this.cameraIsOpenFor(preview)) {

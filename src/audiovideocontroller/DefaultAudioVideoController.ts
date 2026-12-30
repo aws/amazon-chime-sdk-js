@@ -88,6 +88,7 @@ import SimulcastContentShareTransceiverController from '../transceivercontroller
 import SimulcastTransceiverController from '../transceivercontroller/SimulcastTransceiverController';
 import VideoOnlyTransceiverController from '../transceivercontroller/VideoOnlyTransceiverController';
 import { Maybe } from '../utils/Types';
+import VDIAdapterObserver from '../vdi/VDIAdapterObserver';
 import DefaultVideoCaptureAndEncodeParameter from '../videocaptureandencodeparameter/DefaultVideoCaptureAndEncodeParameter';
 import AllHighestVideoBandwidthPolicy from '../videodownlinkbandwidthpolicy/AllHighestVideoBandwidthPolicy';
 import { convertVideoPreferencesToSignalingClientVideoSubscriptionConfiguration } from '../videodownlinkbandwidthpolicy/VideoPreferences';
@@ -822,6 +823,7 @@ export default class DefaultAudioVideoController
       ).hasModality(DefaultModality.MODALITY_CONTENT);
       this.connectionHealthData.setIsContentShare(isContentShare);
       this._mediaStreamBroker.addMediaStreamBrokerObserver(this);
+      this.configuration.vdiAdapter?.addObserver?.(this.vdiAdapterObserver);
       this.sessionStateController.perform(SessionStateControllerAction.FinishConnecting, () => {
         this.meetingSessionContext.meetingStartDurationMs =
           Date.now() - this.startAudioVideoTimestamp;
@@ -903,6 +905,8 @@ export default class DefaultAudioVideoController
     // in case something during close is triggering a reconnection (e.g. websocket
     // close)
     this._reconnectController.disableReconnect();
+    // A stop that waits for a connection attempt to finish must not be undone by an endpoint event.
+    this.configuration.vdiAdapter?.removeObserver?.(this.vdiAdapterObserver);
 
     // In order to avoid breaking backward compatibility, when only the
     // signaling connection is established we appear to not be connected.
@@ -961,7 +965,7 @@ export default class DefaultAudioVideoController
           this.configuration.connectionTimeoutMs
         ),
       ];
-      this.cleanUpMediaStreamsAfterStop();
+      this.cleanUpMediaStreamsAfterStop(reconnecting);
       await new SerialGroupTask(this.logger, this.wrapTaskName('AudioVideoClean'), subtasks).run();
     } catch (cleanError) {
       /* istanbul ignore next */
@@ -1411,6 +1415,10 @@ export default class DefaultAudioVideoController
     this.connectionHealthData.reset();
     this.connectionHealthData.setConnectionStartTime();
 
+    // Recorded first, so a reconnect attaches it even if the current connection cannot. On a
+    // non-VDI failure this is deliberately left ahead of what the sender is actually sending,
+    // until the next AttachMediaInputTask attaches it.
+    this.meetingSessionContext.activeAudioInput = audioStream;
     const replaceTrackSuccess =
       await this.meetingSessionContext.transceiverController.replaceAudioTrack(
         audioStream.getAudioTracks()[0]
@@ -1418,7 +1426,6 @@ export default class DefaultAudioVideoController
     if (!replaceTrackSuccess) {
       throw new Error('Failed to replace audio track');
     }
-    this.meetingSessionContext.activeAudioInput = audioStream;
     this.logger.info('Local audio input is updated');
   }
 
@@ -1619,8 +1626,14 @@ export default class DefaultAudioVideoController
     return `${taskName}/${this.configuration.meetingId}/${this.configuration.credentials.attendeeId}`;
   }
 
-  private cleanUpMediaStreamsAfterStop(): void {
+  // A disconnect on the way to a retry (reconnecting true) keeps the VDI observer: removing it
+  // here left endpointDidConnect reaching nobody for the rest of that attempt, so an endpoint
+  // that came back during it was not reported.
+  private cleanUpMediaStreamsAfterStop(reconnecting: boolean = false): void {
     this._mediaStreamBroker.removeMediaStreamBrokerObserver(this);
+    if (!reconnecting) {
+      this.configuration.vdiAdapter?.removeObserver?.(this.vdiAdapterObserver);
+    }
     this.meetingSessionContext.activeAudioInput = undefined;
     this.meetingSessionContext.activeVideoInput = undefined;
   }
@@ -1819,6 +1832,38 @@ export default class DefaultAudioVideoController
     });
   }
 
+  private readonly vdiAdapterObserver: VDIAdapterObserver = {
+    // The connection ran on the endpoint's previous media engine.
+    endpointDidConnect: () => {
+      const state = this.sessionStateController.state();
+      // NotConnected and Disconnecting mean there is no session to resume, so there is nothing
+      // to reset the budget for either.
+      if (
+        state === SessionStateControllerState.NotConnected ||
+        state === SessionStateControllerState.Disconnecting
+      ) {
+        return;
+      }
+      // A long outage spends the reconnect budget. The endpoint coming back means the outage is
+      // over, so this must reset it even while Connecting (an already-running reconnect, or the
+      // first connect): otherwise a reconnect attempt that was merely unlucky enough to still be
+      // running when the endpoint happened to come back keeps paying for an outage that has
+      // already ended, and can run out of budget sooner than one that failed a moment later.
+      // stopReturningPromise() removes this observer before it can leave a Disconnect deferred
+      // here, so this never races one.
+      this._reconnectController.reset();
+      if (state === SessionStateControllerState.Connecting) {
+        // Starting another reconnect now would be redundant; the one already running retries on
+        // its own, with the budget just renewed, if it fails.
+        return;
+      }
+      this.reconnect(
+        new MeetingSessionStatus(MeetingSessionStatusCode.VDIEndpointReconnected),
+        null
+      );
+    },
+  };
+
   async videoInputDidChange(videoStream: MediaStream | undefined): Promise<void> {
     this.logger.info('Receive a video input change event');
     // No active meeting, there is nothing to do
@@ -1841,6 +1886,10 @@ export default class DefaultAudioVideoController
     this.logger.info('Receive an audio input change event');
     // No active meeting, there is nothing to do
     if (!this.meetingSessionContext || !this.meetingSessionContext.peer) {
+      // A reconnect is between connections: the next one attaches the newest input.
+      if (this.meetingSessionContext && audioStream) {
+        this.meetingSessionContext.activeAudioInput = audioStream;
+      }
       this.logger.info(
         'Skip updating audio input because there is no active meeting and peer connection'
       );

@@ -25,6 +25,7 @@ import NoOpLogger from '../../src/logger/NoOpLogger';
 import MediaDeviceProxyHandler from '../../src/mediadevicefactory/MediaDeviceProxyHandler';
 import CitrixUCSDK from '../../src/vdi/citrix/CitrixUCSDK';
 import CitrixVDIAdapter from '../../src/vdi/citrix/CitrixVDIAdapter';
+import VDIAdapterObserver from '../../src/vdi/VDIAdapterObserver';
 import NoOpVideoElementFactory from '../../src/videoelementfactory/NoOpVideoElementFactory';
 import DefaultVideoTransformDevice from '../../src/videoframeprocessor/DefaultVideoTransformDevice';
 import NoOpVideoFrameProcessor from '../../src/videoframeprocessor/NoOpVideoFrameProcessor';
@@ -2385,6 +2386,25 @@ describe('DefaultDeviceController', () => {
       expect(callCount).to.equal(0);
     });
 
+    it('still handles a later device change after enumerateDevices throws', async () => {
+      await deviceController.listAudioInputDevices();
+      const changes = { audioInputsChanged: sinon.stub() };
+      deviceController.addDeviceChangeObserver(changes);
+      domMockBehavior.enumerateDevicesSucceeds = false;
+      // @ts-ignore
+      await expect(deviceController.handleDeviceChange()).to.be.rejectedWith(
+        'failed to enumerate devices'
+      );
+      domMockBehavior.enumerateDevicesSucceeds = true;
+      domMockBehavior.enumerateDeviceList = [
+        getMediaDeviceInfo('other-mic', 'audioinput', 'Other Mic', 'group'),
+      ];
+      // @ts-ignore
+      await deviceController.handleDeviceChange();
+      await tick(clock, 100);
+      expect(changes.audioInputsChanged.calledOnce).to.be.true;
+    });
+
     it('gets a non-mute callback when a device is chosen', async () => {
       const output = new Promise((resolve, _reject) => {
         const observer: DeviceChangeObserver = {
@@ -3094,6 +3114,322 @@ describe('DefaultDeviceController', () => {
       await deviceController.startAudioInput(stringDeviceId);
       expect(spy.called).to.be.true;
       spy.restore();
+    });
+
+    describe('when the endpoint connects again', () => {
+      let observer: VDIAdapterObserver;
+      let adapter: CitrixVDIAdapter;
+      let gum: sinon.SinonStub;
+
+      function newStream(): MediaStream {
+        const stream = new MediaStream();
+        stream.addTrack(new MediaStreamTrack());
+        return stream;
+      }
+
+      beforeEach(() => {
+        adapter = adapterWith();
+        sinon.stub(adapter, 'addObserver').callsFake((added: VDIAdapterObserver) => {
+          observer = added;
+        });
+        sinon.spy(adapter, 'removeObserver');
+        gum = ucsdk.getUserMedia as sinon.SinonStub;
+        deviceController = new DefaultDeviceController(logger, { vdiAdapter: adapter });
+      });
+
+      async function endpointConnects(): Promise<void> {
+        observer.endpointDidConnect();
+        await clock.tickAsync(100);
+      }
+
+      it('opens the same inputs again, microphone first, and publishes them', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        await deviceController.startAudioInput(stringDeviceId);
+        const video = newStream();
+        const audio = newStream();
+        gum.withArgs(gum.firstCall.args[0]).resolves(video);
+        gum.withArgs(gum.secondCall.args[0]).resolves(audio);
+        const broker = {
+          videoInputDidChange: sinon.stub(),
+          audioInputDidChange: sinon.stub(),
+        };
+        deviceController.addMediaStreamBrokerObserver(broker);
+        await endpointConnects();
+        expect(gum.callCount).to.equal(4);
+        expect(broker.audioInputDidChange.calledOnceWithExactly(audio)).to.be.true;
+        expect(broker.videoInputDidChange.calledOnceWithExactly(video)).to.be.true;
+        expect(broker.audioInputDidChange.calledBefore(broker.videoInputDidChange)).to.be.true;
+        expect(await deviceController.acquireVideoInputStream()).to.equal(video);
+        expect(await deviceController.acquireAudioInputStream()).to.equal(audio);
+      });
+
+      it('keeps a video device chosen while the camera is still reopening', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        await deviceController.startAudioInput(stringDeviceId);
+        const oldVideoStream = await deviceController.acquireVideoInputStream();
+        gum.onCall(2).resolves(newStream()); // the audio reopen, which runs first
+        let resolveVideo: (stream: MediaStream) => void;
+        gum.onCall(3).returns(
+          new Promise<MediaStream>(resolve => {
+            resolveVideo = resolve;
+          })
+        );
+        observer.endpointDidConnect();
+        await clock.tickAsync(0);
+        // The meeting's own reconnect reads activeDevices directly while this is still awaiting
+        // the camera; it must find the old stream, not nothing, or it stops the local tile for
+        // good (see DefaultAudioVideoController's reconnect, which only resumes a tile that is
+        // still started).
+        expect(await deviceController.acquireVideoInputStream()).to.equal(oldVideoStream);
+        resolveVideo(newStream());
+        await clock.tickAsync(100);
+      });
+
+      it('points the video previews at the new stream', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        const preview = document.createElement('video');
+        const stopped = document.createElement('video');
+        deviceController.startVideoPreviewForVideoInput(preview);
+        deviceController.startVideoPreviewForVideoInput(stopped);
+        deviceController.stopVideoPreviewForVideoInput(stopped);
+        const video = newStream();
+        gum.resolves(video);
+        await endpointConnects();
+        expect(preview.srcObject).to.equal(video);
+        expect(stopped.srcObject).to.not.equal(video);
+      });
+
+      it('keeps a muted microphone muted', async () => {
+        await deviceController.startAudioInput(stringDeviceId);
+        deviceController.muteLocalAudioInputStream();
+        const audio = newStream();
+        gum.resolves(audio);
+        await endpointConnects();
+        expect(audio.getAudioTracks()[0].enabled).to.be.false;
+      });
+
+      it('leaves an unmuted microphone unmuted', async () => {
+        await deviceController.startAudioInput(stringDeviceId);
+        const audio = newStream();
+        gum.resolves(audio);
+        await endpointConnects();
+        expect(audio.getAudioTracks()[0].enabled).to.be.true;
+      });
+
+      it('opens nothing when no input is active', async () => {
+        await endpointConnects();
+        expect(gum.called).to.be.false;
+      });
+
+      it('makes the silent audio input again on the endpoint', async () => {
+        await deviceController.startAudioInput(null);
+        const broker = { audioInputDidChange: sinon.stub() };
+        deviceController.addMediaStreamBrokerObserver(broker);
+        await endpointConnects();
+        expect((ucsdk.createAudioContext as sinon.SinonStub).calledTwice).to.be.true;
+        expect(broker.audioInputDidChange.calledOnce).to.be.true;
+        expect(gum.called).to.be.false;
+      });
+
+      it('keeps the silent audio context open after reopening it, closing only the retired one', async () => {
+        // The shared `adapterWith` stub returns the SAME mock object from every
+        // `createAudioContext()` call, so it cannot tell "closed the old one" apart from
+        // "closed the one we just made" -- give each call its own object.
+        const contextA = {
+          createMediaStreamDestination: () => ({ stream: newStream() }),
+          close: sinon.stub().resolves(),
+        };
+        const contextB = {
+          createMediaStreamDestination: () => ({ stream: newStream() }),
+          close: sinon.stub().resolves(),
+        };
+        const createAudioContext = ucsdk.createAudioContext as sinon.SinonStub;
+        createAudioContext.onCall(0).returns(contextA);
+        createAudioContext.onCall(1).returns(contextB);
+        await deviceController.startAudioInput(null);
+        expect(contextA.close.called).to.be.false;
+        await endpointConnects();
+        expect(createAudioContext.calledTwice).to.be.true;
+        // The retired (first) context must be closed...
+        expect(contextA.close.calledOnce).to.be.true;
+        // ...but the replacement just created for the reopened silent input must stay open: it
+        // is the stream now installed as the active device, not something being torn down.
+        expect(contextB.close.called).to.be.false;
+      });
+
+      it('switches to silence when the microphone cannot be opened again', async () => {
+        await deviceController.startAudioInput(stringDeviceId);
+        const changes = { audioInputStreamEnded: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        gum.rejects(new Error('NotFoundError'));
+        await endpointConnects();
+        expect((ucsdk.createAudioContext as sinon.SinonStub).calledOnce).to.be.true;
+        expect(changes.audioInputStreamEnded.calledOnce).to.be.true;
+      });
+
+      it('still reopens the camera when something unexpected fails reopening the microphone', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        await deviceController.startAudioInput(stringDeviceId);
+        const video = newStream();
+        gum.onCall(2).resolves(newStream()); // the audio reopen's own getUserMedia succeeds
+        gum.onCall(3).resolves(video); // the video reopen
+        // Something downstream of a successful getUserMedia throws for audio only -- this is not
+        // the getUserMedia failure path above, which is already caught and handled per kind.
+        // @ts-ignore
+        const original = deviceController.handleNewInputDevice.bind(deviceController);
+        // @ts-ignore
+        const stub: sinon.SinonStub = sinon.stub(deviceController, 'handleNewInputDevice');
+        stub.callsFake((kind: 'audio' | 'video', newDevice: unknown) => {
+          if (kind === 'audio') {
+            return Promise.reject(new Error('boom'));
+          }
+          return original(kind, newDevice);
+        });
+        await endpointConnects();
+        expect(await deviceController.acquireVideoInputStream()).to.equal(video);
+      });
+
+      it('reports no device id when the old stream had no track to read one from', async () => {
+        gum.onFirstCall().resolves(new MediaStream());
+        await deviceController.startAudioInput(stringDeviceId);
+        const changes = { audioInputStreamEnded: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        gum.onSecondCall().rejects(new Error('NotFoundError'));
+        await endpointConnects();
+        expect(changes.audioInputStreamEnded.calledOnceWithExactly(undefined)).to.be.true;
+      });
+
+      it('tells the application its input is gone instead of reopening an application-supplied stream on a different device', async () => {
+        await deviceController.startAudioInput(new MediaStream());
+        const changes = { audioInputStreamEnded: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        await endpointConnects();
+        expect(gum.called).to.be.false;
+        expect(changes.audioInputStreamEnded.calledOnce).to.be.true;
+      });
+
+      it('stops video when the camera cannot be opened again, and still reopens audio', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        await deviceController.startAudioInput(stringDeviceId);
+        const audio = newStream();
+        gum.withArgs(gum.firstCall.args[0]).rejects(new Error('NotFoundError'));
+        gum.withArgs(gum.secondCall.args[0]).resolves(audio);
+        const broker = { videoInputDidChange: sinon.stub(), audioInputDidChange: sinon.stub() };
+        deviceController.addMediaStreamBrokerObserver(broker);
+        const changes = { videoInputStreamEnded: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        await endpointConnects();
+        expect(changes.videoInputStreamEnded.calledOnce).to.be.true;
+        expect(broker.videoInputDidChange.calledOnceWithExactly(undefined)).to.be.true;
+        expect(broker.audioInputDidChange.calledOnceWithExactly(audio)).to.be.true;
+      });
+
+      it('attaches the new microphone to Web Audio', async () => {
+        deviceController = new DefaultDeviceController(logger, {
+          vdiAdapter: adapter,
+          enableWebAudio: true,
+        });
+        await deviceController.startAudioInput(stringDeviceId);
+        // @ts-ignore
+        const attach = sinon.spy(deviceController, 'attachAudioInputStreamToAudioContext');
+        const audio = newStream();
+        gum.resolves(audio);
+        await endpointConnects();
+        expect(attach.calledOnceWithExactly(audio)).to.be.true;
+      });
+
+      it('reports no device changes while the endpoint is away, and reports them after', async () => {
+        await deviceController.listAudioInputDevices();
+        const changes = { audioInputsChanged: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        observer.endpointDidDisconnect();
+        (ucsdk.enumerateDevices as sinon.SinonStub).resolves([
+          getMediaDeviceInfo('other-mic', 'audioinput', 'Other Mic', 'group'),
+        ]);
+        navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+        await clock.tickAsync(100);
+        expect(changes.audioInputsChanged.called).to.be.false;
+        await endpointConnects();
+        expect(changes.audioInputsChanged.calledOnce).to.be.true;
+      });
+
+      it('reports device changes again after the endpoint cannot redirect', async () => {
+        await deviceController.listAudioInputDevices();
+        const changes = { audioInputsChanged: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        observer.endpointDidDisconnect();
+        observer.endpointDidConnectWithoutRedirection();
+        (ucsdk.enumerateDevices as sinon.SinonStub).resolves([
+          getMediaDeviceInfo('other-mic', 'audioinput', 'Other Mic', 'group'),
+        ]);
+        navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+        await clock.tickAsync(100);
+        expect(changes.audioInputsChanged.calledOnce).to.be.true;
+      });
+
+      it('keeps suppressing device changes when a newer disconnect arrives before an older reopen settles', async () => {
+        await deviceController.listAudioInputDevices();
+        await deviceController.startAudioInput(stringDeviceId);
+        const changes = { audioInputsChanged: sinon.stub() };
+        deviceController.addDeviceChangeObserver(changes);
+        let resolveStaleReopen: (stream: MediaStream) => void;
+        // The first call is startAudioInput's own; the second is the reopen's, kept pending.
+        gum.onSecondCall().returns(
+          new Promise<MediaStream>(resolve => {
+            resolveStaleReopen = resolve;
+          })
+        );
+        observer.endpointDidDisconnect();
+        observer.endpointDidConnect(); // starts a reopen stuck on the microphone
+        await clock.tickAsync(0);
+        observer.endpointDidDisconnect(); // a second, later disconnect
+        resolveStaleReopen(newStream()); // the stale reopen settles after it
+        await clock.tickAsync(100);
+        (ucsdk.enumerateDevices as sinon.SinonStub).resolves([
+          getMediaDeviceInfo('other-mic', 'audioinput', 'Other Mic', 'group'),
+        ]);
+        navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+        await clock.tickAsync(100);
+        expect(changes.audioInputsChanged.called).to.be.false;
+        gum.resolves(newStream());
+        await endpointConnects(); // the reopen for the second disconnect
+        navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+        await clock.tickAsync(100);
+        expect(changes.audioInputsChanged.calledOnce).to.be.true;
+      });
+
+      it('logs when the microphone cannot be opened again for something other than getUserMedia', async () => {
+        const error = sinon.spy(logger, 'error');
+        await deviceController.startAudioInput(stringDeviceId);
+        // @ts-ignore
+        sinon.stub(deviceController, 'handleNewInputDevice').rejects(new Error('broken'));
+        await endpointConnects();
+        expect(
+          error.calledWith(
+            'could not open the audio input again on the VDI endpoint: Error: broken'
+          )
+        ).to.be.true;
+        error.restore();
+      });
+
+      it('logs when the camera cannot be opened again for something other than getUserMedia', async () => {
+        const error = sinon.spy(logger, 'error');
+        await deviceController.startVideoInput(stringDeviceId);
+        // @ts-ignore
+        sinon.stub(deviceController, 'handleNewInputDevice').rejects(new Error('broken'));
+        await endpointConnects();
+        // Nothing runs after the camera, so this still goes through the generic handler.
+        expect(
+          error.calledWith('could not open the devices again on the VDI endpoint: Error: broken')
+        ).to.be.true;
+        error.restore();
+      });
+
+      it('stops observing the endpoint when destroyed', async () => {
+        await deviceController.destroy();
+        expect((adapter.removeObserver as sinon.SinonSpy).calledOnceWithExactly(observer)).to.be
+          .true;
+      });
     });
   });
 });

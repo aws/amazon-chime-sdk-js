@@ -20,7 +20,10 @@ describe('CitrixRTCRtpTransceiver', () => {
       setCodecPreferences: sinon.stub(),
       stop: sinon.stub(),
     };
-    const peer = new CitrixRTCPeerConnection({} as CitrixPeerConnection, makeCitrixAdapter());
+    const peer = new CitrixRTCPeerConnection(
+      { addEventListener: sinon.stub() } as unknown as CitrixPeerConnection,
+      makeCitrixAdapter()
+    );
     const transceiver = new CitrixRTCRtpTransceiver(inner as unknown as RTCRtpTransceiver, peer);
     expect(transceiver.mid).to.equal('3');
     expect(transceiver.direction).to.equal('sendrecv');
@@ -35,5 +38,21 @@ describe('CitrixRTCRtpTransceiver', () => {
     Object.values(inner)
       .filter(value => typeof value === 'function')
       .forEach(stub => expect((stub as sinon.SinonStub).alwaysCalledOn(inner)).to.be.true);
+  });
+
+  it('reaches the UCSDK no more once its connection is retired', () => {
+    const inner = {
+      direction: 'sendrecv',
+      setCodecPreferences: sinon.stub(),
+      stop: sinon.stub(),
+    };
+    const peer = { retired: true } as CitrixRTCPeerConnection;
+    const transceiver = new CitrixRTCRtpTransceiver(inner as unknown as RTCRtpTransceiver, peer);
+    transceiver.direction = 'inactive';
+    transceiver.setCodecPreferences([] as RTCRtpCodec[]);
+    transceiver.stop();
+    expect(inner.direction).to.equal('sendrecv');
+    expect(inner.setCodecPreferences.called).to.be.false;
+    expect(inner.stop.called).to.be.false;
   });
 });

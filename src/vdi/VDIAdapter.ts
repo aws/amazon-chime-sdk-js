@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import VideoCodecCapability from '../sdp/VideoCodecCapability';
+import VDIAdapterObserver from './VDIAdapterObserver';
 
 /**
  * A virtual desktop platform that runs media on the user's device instead of in
@@ -20,6 +21,13 @@ export default interface VDIAdapter {
    * the same object for the same transceiver every time.
    */
   createPeerConnection?(configuration: RTCConfiguration): RTCPeerConnection;
+
+  /**
+   * Resolves once the transceivers of a peer connection from `createPeerConnection` have their
+   * mid, for a platform that sets it after `setLocalDescription` resolves. The SDK awaits it
+   * before it sends its video subscriptions. Without it, the SDK reads the mid right away.
+   */
+  getTransceiversAsync?(peer: RTCPeerConnection): Promise<void>;
 
   /** Opens and lists devices. Without it, `navigator.mediaDevices`. */
   readonly mediaDevices?: Pick<MediaDevices, 'getUserMedia' | 'enumerateDevices'>;
@@ -76,4 +84,10 @@ export default interface VDIAdapter {
 
   /** Returns the sink ID of the default audio output device. Without it, the empty string. */
   getDefaultSinkId?(): string;
+
+  /** Adds an observer of the endpoint, for a platform whose endpoint can disconnect. */
+  addObserver?(observer: VDIAdapterObserver): void;
+
+  /** Removes an observer added with `addObserver`. */
+  removeObserver?(observer: VDIAdapterObserver): void;
 }

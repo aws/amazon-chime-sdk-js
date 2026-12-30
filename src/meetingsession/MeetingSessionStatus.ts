@@ -31,6 +31,7 @@ export default class MeetingSessionStatus {
       case MeetingSessionStatusCode.TaskFailed:
       case MeetingSessionStatusCode.NoAttendeePresent:
       case MeetingSessionStatusCode.SignalingChannelClosedUnexpectedly:
+      case MeetingSessionStatusCode.VDIEndpointReconnected:
         return true;
       default:
         return false;
@@ -126,6 +127,8 @@ export default class MeetingSessionStatus {
         return 'The signaling channel was closed unexpectedly. This may be due to a network change or backend detected failure.';
       case MeetingSessionStatusCode.EncodedTransformManagerFailed:
         return 'The encoded transform worker manager failed. The connection will be reconnected without transforms.';
+      case MeetingSessionStatusCode.VDIEndpointReconnected:
+        return 'The VDI endpoint connected again. The connection will be reconnected through it.';
       /* istanbul ignore next */
       default: {
         // You get a compile-time error if you do not handle any status code.

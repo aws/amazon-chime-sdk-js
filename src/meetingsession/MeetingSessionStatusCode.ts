@@ -207,6 +207,14 @@ export enum MeetingSessionStatusCode {
    * will attempt to reconnect without transforms.
    */
   EncodedTransformManagerFailed,
+
+  /**
+   * The VDI endpoint that runs the meeting's media connected again, so the SDK reconnects the
+   * meeting through it. The SDK does not pause its own reconnect attempts while the endpoint is
+   * away, so this only recovers the meeting within `reconnectTimeoutMs` of the disconnect; a
+   * longer outage ends the meeting before the endpoint comes back.
+   */
+  VDIEndpointReconnected,
 }
 
 export default MeetingSessionStatusCode;

@@ -165,6 +165,32 @@ describe('FinishGatheringICECandidatesTask', () => {
       });
     });
 
+    // A candidate that reached the SDP without this task's own listener ever seeing it must
+    // still fail gathering at this branch: the SDP alone is sufficient only at the bypass check
+    // above, which runs before the task starts listening at all.
+    it('throws error when gathering becomes complete with a candidate in the SDP but none seen by this task', done => {
+      const peer = context.peer;
+      setLocalDescription(peer, SDPMock.LOCAL_OFFER_WITHOUT_CANDIDATE);
+      task = new FinishGatheringICECandidatesTask(context, 300);
+      task
+        .run()
+        .then(() => {
+          done(new Error('This line should not be reached.'));
+        })
+        .catch((error: Error) => {
+          expect(context.iceCandidates.length).to.be.equal(0);
+          expect(error.message).to.be.equal('no ice candidates were gathered');
+          done();
+        });
+
+      new TimeoutScheduler(100).start(() => {
+        // @ts-ignore
+        peer.iceGatheringState = 'complete';
+        setLocalDescription(peer, SDPMock.LOCAL_OFFER_WITH_AUDIO_VIDEO);
+        peer.dispatchEvent(makeICEEvent(null));
+      });
+    });
+
     it('can be run and return immediately with previous gathered candidate and SDP which has candidate attributes', done => {
       const peer = context.peer;
       setLocalDescription(peer, SDPMock.SAFARI_AV_SENDING);

@@ -42,6 +42,7 @@ describe('MeetingSessionStatus', () => {
     MeetingSessionStatusCode.AudioDisconnectAudio,
     MeetingSessionStatusCode.SignalingChannelClosedUnexpectedly,
     MeetingSessionStatusCode.EncodedTransformManagerFailed,
+    MeetingSessionStatusCode.VDIEndpointReconnected,
   ];
 
   describe('isFailure', () => {
@@ -62,6 +63,7 @@ describe('MeetingSessionStatus', () => {
         MeetingSessionStatusCode.TaskFailed,
         MeetingSessionStatusCode.NoAttendeePresent,
         MeetingSessionStatusCode.SignalingChannelClosedUnexpectedly,
+        MeetingSessionStatusCode.VDIEndpointReconnected,
       ]);
       for (const statusCode of statusCodes) {
         const status = new MeetingSessionStatus(statusCode);

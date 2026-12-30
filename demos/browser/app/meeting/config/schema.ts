@@ -91,6 +91,7 @@ export interface ConfigValues {
   disableAudioRedundancy: boolean;
   audioProfile: string;
   webAudio: boolean;
+  citrixUCSDK: string;
   cameraOnAtJoin: boolean;
   mirrorSelfView: boolean;
   videoOnlyStage: boolean;
@@ -276,6 +277,20 @@ export const OPTIONS: OptionSpec[] = [
     default: !IS_MOBILE_DEVICE,
   },
 
+  {
+    key: 'citrixUCSDK',
+    applies: 'join',
+    id: 'citrix-ucsdk',
+    param: 'citrix-ucsdk',
+    label: 'Citrix UCSDK path',
+    help: 'Path on this site to a folder with CitrixBootstrap.js and CitrixWebRTC.js from UCSDK 5.1, for example /ucsdk. When set, video is redirected to the Citrix endpoint.',
+    group: 'video',
+    audience: 'developer',
+    type: 'text',
+    // Same-origin paths only, so a link cannot make the page load another site's script.
+    pattern: /^\/(?!\/)[\w\-./]*$/,
+    default: '',
+  },
   {
     key: 'cameraOnAtJoin',
     hidden: true,

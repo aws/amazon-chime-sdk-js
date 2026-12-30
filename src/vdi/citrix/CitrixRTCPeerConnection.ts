@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { withTimeout } from '../../utils/Utils';
 import CitrixRTCRtpSender from './CitrixRTCRtpSender';
 import CitrixRTCRtpTransceiver from './CitrixRTCRtpTransceiver';
 import { CitrixPeerConnection } from './CitrixUCSDK';
@@ -8,6 +9,8 @@ import CitrixVDIAdapter from './CitrixVDIAdapter';
 
 type Listener = EventListenerOrEventListenerObject;
 type Handler<E extends Event> = ((this: RTCPeerConnection, ev: E) => unknown) | null;
+
+const TRANSCEIVER_SYNC_TIMEOUT_MS = 15000;
 
 /** Returns the UCSDK object behind a wrapper, or the object itself. */
 export function unwrap<T>(x: T): T {
@@ -22,11 +25,29 @@ export function unwrap<T>(x: T): T {
 export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   private readonly wrappers = new WeakMap<object, object>();
   private onsignalingstatechangeHandler: Handler<Event> = null;
+  private readonly remoteStreams = new Set<MediaStream>();
+  private isRetired = false;
+  // Resolves once the UCSDK has synced this connection's transceivers after the most recent
+  // `setLocalDescription`. Set by `setLocalDescription` itself; read by `transceiversSynced`.
+  private transceiverSync: Promise<void> = Promise.resolve();
 
   constructor(
     public readonly inner: CitrixPeerConnection,
     public readonly adapter: CitrixVDIAdapter
-  ) {}
+  ) {
+    inner.addEventListener('track', (event: RTCTrackEvent) =>
+      event.streams.forEach(stream => this.remoteStreams.add(stream))
+    );
+  }
+
+  /** True once the endpoint that ran this connection has disconnected. */
+  get retired(): boolean {
+    return this.isRetired;
+  }
+
+  retire(): void {
+    this.isRetired = true;
+  }
 
   addEventListener(
     type: string,
@@ -44,10 +65,17 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
     this.inner.removeEventListener(type, listener, options);
   }
 
+  // Expected (WebRTC): a closed connection throws on a call that would negotiate or add media.
+  // Actual (UCSDK): a retired connection is not closed, because close() would reach the new
+  // endpoint; its negotiating and media-adding calls would reach the new endpoint instead.
+  // Patch: throw the same way a closed connection does. See CitrixVDIAdapter.
   addTransceiver(
     trackOrKind: MediaStreamTrack | string,
     init?: RTCRtpTransceiverInit
   ): RTCRtpTransceiver {
+    if (this.isRetired) {
+      throw this.retiredError();
+    }
     return this.wrapTransceiver(this.inner.addTransceiver(trackOrKind, init));
   }
 
@@ -64,10 +92,16 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   }
 
   addTrack(track: MediaStreamTrack, ...streams: MediaStream[]): RTCRtpSender {
+    if (this.isRetired) {
+      throw this.retiredError();
+    }
     return this.wrapSender(this.inner.addTrack(track, ...streams));
   }
 
   removeTrack(sender: RTCRtpSender): void {
+    if (this.isRetired) {
+      return;
+    }
     this.inner.removeTrack(unwrap(sender));
   }
 
@@ -195,11 +229,27 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
     this.inner.onsignalingstatechange = handler;
   }
 
+  // Expected (WebRTC): closing a connection ends its remote tracks, and Chrome fires `ended` on
+  // them; the SDK removes their video tiles on it.
+  // Actual (UCSDK): close() fires nothing itself, and an endpoint that has gone sends nothing, so
+  // the tiles keep the old video and the SDK skips the new one.
+  // Patch: fire `ended` ourselves, on every track of every remote stream, matching what Chrome
+  // does for a closed connection. A retired connection's close() would reach the new endpoint;
+  // see CitrixVDIAdapter.
   close(): void {
-    this.inner.close();
+    if (!this.isRetired) {
+      this.inner.close();
+    }
+    this.remoteStreams.forEach(stream =>
+      stream.getTracks().forEach(track => track.dispatchEvent(new Event('ended')))
+    );
+    this.remoteStreams.clear();
   }
 
   createDataChannel(label: string, init?: RTCDataChannelInit): RTCDataChannel {
+    if (this.isRetired) {
+      throw this.retiredError();
+    }
     return this.inner.createDataChannel(label, init);
   }
 
@@ -219,15 +269,24 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   // Actual (UCSDK): they return a Promise that rejects if they fail, and nobody catches it.
   // Patch: return nothing and log the failure.
   restartIce(): void {
+    if (this.isRetired) {
+      return;
+    }
     this.logRejection('restartIce', this.inner.restartIce());
   }
 
   setConfiguration(configuration?: RTCConfiguration): void {
+    if (this.isRetired) {
+      return;
+    }
     this.logRejection('setConfiguration', this.inner.setConfiguration(configuration));
   }
 
   // These keep lib.dom's legacy callback overloads, so they forward their arguments unchanged.
   addIceCandidate(...args: unknown[]): Promise<void> {
+    if (this.isRetired) {
+      return Promise.reject(this.retiredError());
+    }
     return (this.inner.addIceCandidate as Forward<void>).apply(this.inner, args);
   }
 
@@ -237,6 +296,9 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
     failureCallback: RTCPeerConnectionErrorCallback
   ): Promise<void>;
   createAnswer(...args: unknown[]): Promise<RTCSessionDescriptionInit | void> {
+    if (this.isRetired) {
+      return Promise.reject(this.retiredError());
+    }
     return (this.inner.createAnswer as Forward<RTCSessionDescriptionInit | void>).apply(
       this.inner,
       args
@@ -250,6 +312,9 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
     options?: RTCOfferOptions
   ): Promise<void>;
   createOffer(...args: unknown[]): Promise<RTCSessionDescriptionInit | void> {
+    if (this.isRetired) {
+      return Promise.reject(this.retiredError());
+    }
     return (this.inner.createOffer as Forward<RTCSessionDescriptionInit | void>).apply(
       this.inner,
       args
@@ -259,13 +324,38 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   // Expected (WebRTC): every transceiver has its mid once setLocalDescription resolves. The SDK
   // reads it right away to know which transceiver carries which video.
   // Actual (UCSDK): the mid shows up a bit later, after the UCSDK syncs with the endpoint.
-  // Patch: also wait for getTransceiversAsync, which resolves after that sync.
+  // Patch: setLocalDescription itself no longer waits for that sync, so it does not delay
+  // whoever else is waiting on the connection, such as ICE gathering. Instead it starts the sync
+  // and remembers it, for `transceiversSynced` to wait on only where the mid is actually read.
   async setLocalDescription(...args: unknown[]): Promise<void> {
+    if (this.isRetired) {
+      throw this.retiredError();
+    }
     await (this.inner.setLocalDescription as Forward<void>).apply(this.inner, args);
-    await this.inner.getTransceiversAsync();
+    this.transceiverSync = withTimeout(
+      this.inner.getTransceiversAsync().then(() => {}),
+      TRANSCEIVER_SYNC_TIMEOUT_MS,
+      'CitrixVDIAdapter: syncing transceivers'
+    );
+  }
+
+  /**
+   * Resolves once the UCSDK has synced the transceivers of the most recent
+   * `setLocalDescription`, or rejects after {@link TRANSCEIVER_SYNC_TIMEOUT_MS} if the endpoint
+   * never answers, such as while it is disconnected. Called by `CitrixVDIAdapter`'s
+   * `getTransceiversAsync`.
+   */
+  transceiversSynced(): Promise<void> {
+    if (this.isRetired) {
+      return Promise.reject(this.retiredError());
+    }
+    return this.transceiverSync;
   }
 
   setRemoteDescription(...args: unknown[]): Promise<void> {
+    if (this.isRetired) {
+      return Promise.reject(this.retiredError());
+    }
     return (this.inner.setRemoteDescription as Forward<void>).apply(this.inner, args);
   }
 
@@ -278,7 +368,7 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
   }
 
   wrapSender(sender: RTCRtpSender): RTCRtpSender {
-    return this.cached(sender, () => new CitrixRTCRtpSender(sender));
+    return this.cached(sender, () => new CitrixRTCRtpSender(sender, this));
   }
 
   private cached<T extends object>(inner: T, make: () => T): T {
@@ -299,6 +389,10 @@ export default class CitrixRTCPeerConnection implements RTCPeerConnection {
         this.adapter.logger?.warn(`CitrixVDIAdapter: ${method} failed: ${error}`)
       );
     }
+  }
+
+  private retiredError(): Error {
+    return new Error('CitrixVDIAdapter: the connection was retired');
   }
 }
 

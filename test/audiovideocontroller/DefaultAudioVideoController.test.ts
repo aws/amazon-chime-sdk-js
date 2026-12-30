@@ -53,6 +53,7 @@ import MeetingSessionStatusCode from '../../src/meetingsession/MeetingSessionSta
 import MeetingSessionURLs from '../../src/meetingsession/MeetingSessionURLs';
 import DefaultReconnectController from '../../src/reconnectcontroller/DefaultReconnectController';
 import TimeoutScheduler from '../../src/scheduler/TimeoutScheduler';
+import SessionStateControllerState from '../../src/sessionstatecontroller/SessionStateControllerState';
 import {
   SdkAudioMetadataFrame,
   SdkAudioStreamIdInfo,
@@ -71,6 +72,7 @@ import {
 } from '../../src/signalingprotocol/SignalingProtocol.js';
 import SimulcastLayers from '../../src/simulcastlayers/SimulcastLayers';
 import OpenSignalingConnectionTask from '../../src/task/OpenSignalingConnectionTask';
+import VDIAdapterObserver from '../../src/vdi/VDIAdapterObserver';
 import AllHighestVideoBandwidthPolicy from '../../src/videodownlinkbandwidthpolicy/AllHighestVideoBandwidthPolicy';
 import VideoAdaptiveProbePolicy from '../../src/videodownlinkbandwidthpolicy/VideoAdaptiveProbePolicy';
 import VideoPreference from '../../src/videodownlinkbandwidthpolicy/VideoPreference';
@@ -3999,6 +4001,8 @@ describe('DefaultAudioVideoController', () => {
       await expect(audioVideoController.replaceLocalAudio(stream)).to.be.rejectedWith(
         'Failed to replace audio track'
       );
+      // @ts-ignore
+      expect(audioVideoController.meetingSessionContext.activeAudioInput).to.equal(stream);
       await stop();
       audioVideoController.removeObserver(observer);
     });
@@ -4502,6 +4506,151 @@ describe('DefaultAudioVideoController', () => {
   });
 
   describe('vdi adapter', () => {
+    describe('endpoint observer', () => {
+      let endpointObservers: Set<VDIAdapterObserver>;
+      // Whether each reconnect for the endpoint will retry. Other reconnects are not counted.
+      let endpointReconnects: boolean[];
+
+      beforeEach(() => {
+        endpointObservers = new Set();
+        configuration.vdiAdapter = {
+          name: 'FakeVDIAdapter',
+          addObserver: (observer: VDIAdapterObserver) => {
+            endpointObservers.add(observer);
+          },
+          removeObserver: (observer: VDIAdapterObserver) => {
+            endpointObservers.delete(observer);
+          },
+        };
+        audioVideoController = new DefaultAudioVideoController(
+          configuration,
+          new NoOpDebugLogger(),
+          webSocketAdapter,
+          new NoOpMediaStreamBroker(),
+          reconnectController
+        );
+        endpointReconnects = [];
+        const originalReconnect = audioVideoController.reconnect.bind(audioVideoController);
+        audioVideoController.reconnect = (status: MeetingSessionStatus, error: Error | null) => {
+          const willRetry = originalReconnect(status, error);
+          if (status.statusCode() === MeetingSessionStatusCode.VDIEndpointReconnected) {
+            endpointReconnects.push(willRetry);
+          }
+          return willRetry;
+        };
+      });
+
+      function endpointConnects(): void {
+        endpointObservers.forEach(observer => observer.endpointDidConnect());
+      }
+
+      it('observes the endpoint from connect to stop', async () => {
+        expect(endpointObservers.size).to.equal(0);
+        await start();
+        expect(endpointObservers.size).to.equal(1);
+        await stop();
+        expect(endpointObservers.size).to.equal(0);
+      });
+
+      it('reconnects when the endpoint connects again', async () => {
+        await start();
+        endpointConnects();
+        await tick(defaultDelay);
+        expect(endpointReconnects).to.deep.equal([true]);
+        await stop();
+      });
+
+      for (const disconnected of [
+        SessionStateControllerState.Disconnecting,
+        SessionStateControllerState.NotConnected,
+        // Covers a reconnect attempt already running, or the first connect not finished yet.
+        SessionStateControllerState.Connecting,
+      ]) {
+        it(`does not reconnect while ${SessionStateControllerState[disconnected]}`, async () => {
+          await start();
+          const state = sinon
+            // @ts-ignore
+            .stub(audioVideoController.sessionStateController, 'state')
+            .returns(disconnected);
+          endpointConnects();
+          await tick(defaultDelay);
+          state.restore();
+          expect(endpointReconnects).to.deep.equal([]);
+          await stop();
+        });
+      }
+
+      it('reconnects while the session is updating', async () => {
+        await start();
+        const state = sinon
+          // @ts-ignore
+          .stub(audioVideoController.sessionStateController, 'state')
+          .returns(SessionStateControllerState.Updating);
+        endpointConnects();
+        state.restore();
+        expect(endpointReconnects).to.deep.equal([true]);
+        await tick(defaultDelay);
+        await stop();
+      });
+
+      it('does not count earlier attempts against the reconnect timeout', async () => {
+        await start();
+        reconnectController.setLastActiveTimestampMs(Date.now() - configuration.reconnectTimeoutMs);
+        endpointConnects();
+        expect(endpointReconnects).to.deep.equal([true]);
+        await tick(defaultDelay);
+        await stop();
+      });
+
+      it('renews the reconnect budget when the endpoint connects back while already reconnecting', async () => {
+        await start();
+        const reset = sinon.spy(reconnectController, 'reset');
+        reset.resetHistory();
+        const state = sinon
+          // @ts-ignore
+          .stub(audioVideoController.sessionStateController, 'state')
+          .returns(SessionStateControllerState.Connecting);
+        endpointConnects();
+        await tick(defaultDelay);
+        state.restore();
+        // The outage is over, so a later failure of the attempt running now should not pay for
+        // time that passed before the endpoint came back.
+        expect(reset.called).to.be.true;
+        // Still must not start a second, redundant reconnect on top of the one already running.
+        expect(endpointReconnects).to.deep.equal([]);
+        reset.restore();
+        await stop();
+      });
+
+      // A stop can wait for a connection attempt to finish, so it cannot wait for the cleanup.
+      it('stops observing the endpoint as soon as stop is called', async () => {
+        await start();
+        audioVideoController.stop();
+        expect(endpointObservers.size).to.equal(0);
+        await tick(defaultDelay);
+        webSocketAdapter.send(makeLeaveAckFrame());
+        await tick(defaultDelay);
+      });
+
+      it('keeps observing the endpoint through a disconnect on the way to a retry', async () => {
+        await start();
+        // @ts-ignore: a connect-failure cleanup that is about to retry, not a real stop.
+        audioVideoController.cleanUpMediaStreamsAfterStop(true);
+        expect(endpointObservers.size).to.equal(1);
+        endpointConnects();
+        await tick(defaultDelay);
+        expect(endpointReconnects).to.deep.equal([true]);
+        await stop();
+      });
+
+      it('stops observing the endpoint on a cleanup that is not retrying', async () => {
+        await start();
+        // @ts-ignore
+        audioVideoController.cleanUpMediaStreamsAfterStop(false);
+        expect(endpointObservers.size).to.equal(0);
+      });
+    });
+
     it('gives the audio mix controller the configured adapter', async () => {
       const adapter = makeCitrixAdapter();
       configuration.vdiAdapter = adapter;
@@ -5866,6 +6015,20 @@ describe('DefaultAudioVideoController', () => {
       expect(replaceAudioSpy.notCalled).to.be.true;
       mediaStreamBroker.removeMediaStreamBrokerObserver(audioVideoController);
       replaceAudioSpy.restore();
+    });
+
+    it('keeps the new input for the next connection when there is no peer connection', async () => {
+      const mediaStream = new MediaStream();
+      await start();
+      // @ts-ignore
+      const context = audioVideoController.meetingSessionContext;
+      const peer = context.peer;
+      context.peer = null;
+      await audioVideoController.audioInputDidChange(mediaStream);
+      await audioVideoController.audioInputDidChange(undefined);
+      expect(context.activeAudioInput).to.equal(mediaStream);
+      context.peer = peer;
+      await stop();
     });
 
     it('replace local audio', async () => {

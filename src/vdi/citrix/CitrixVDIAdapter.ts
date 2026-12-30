@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Logger from '../../logger/Logger';
+import AsyncScheduler from '../../scheduler/AsyncScheduler';
 import VideoCodecCapability from '../../sdp/VideoCodecCapability';
 import VDIAdapter from '../VDIAdapter';
+import VDIAdapterObserver from '../VDIAdapterObserver';
+import CitrixBackgroundEffect from './CitrixBackgroundEffect';
 import CitrixMediaDevices from './CitrixMediaDevices';
 import CitrixRTCPeerConnection from './CitrixRTCPeerConnection';
+import { retiredTracks } from './CitrixRTCRtpSender';
 import CitrixStreamConstraints from './CitrixStreamConstraints';
 import CitrixUCSDK from './CitrixUCSDK';
 import CitrixVDIAdapterConnectOptions from './CitrixVDIAdapterConnectOptions';
@@ -26,13 +30,25 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   readonly mediaDevices: CitrixMediaDevices;
   private constraints: CitrixStreamConstraints | null = null;
   private readonly stopScrollForwarding = new Map<HTMLVideoElement, () => void>();
+  private readonly observers = new Set<VDIAdapterObserver>();
+  private readonly boundVideoElements = new Set<HTMLVideoElement>();
+  private readonly boundAudioElements = new Set<HTMLAudioElement>();
+  // Undefined until the application sets one, so a reconnect sets nothing it did not ask for.
+  private backgroundEffect: CitrixBackgroundEffect | null | undefined = undefined;
+  // Retires, when the endpoint disconnects, everything handed out from it.
+  private retireOnDisconnect: (() => void)[] = [];
 
-  // TODO: an adapter constructed without connect() does not remove its video overlays on pagehide.
+  // TODO: an adapter constructed without connect() does not remove its video overlays on
+  // pagehide, and gets none of the endpoint-reconnect handling either: nothing calls
+  // retireEndpointObjects for it, so the objects it hands out are never retired and
+  // retireOnDisconnect only grows.
   constructor(options: CitrixVDIAdapterOptions) {
     this.ucsdk = options.ucsdk;
     this.windowHandle = options.windowHandle;
     this.logger = options.logger;
-    this.mediaDevices = new CitrixMediaDevices(this);
+    this.mediaDevices = new CitrixMediaDevices(this, stream =>
+      this.retireTracksOnDisconnect(stream)
+    );
   }
 
   /** The latest constraints the endpoint reported, or null before the first report. */
@@ -52,7 +68,46 @@ export default class CitrixVDIAdapter implements VDIAdapter {
 
   createPeerConnection(configuration: RTCConfiguration): RTCPeerConnection {
     this.logger?.info('CitrixVDIAdapter: peer connection is redirected');
-    return new CitrixRTCPeerConnection(new this.ucsdk.CitrixPeerConnection(configuration), this);
+    const peer = new CitrixRTCPeerConnection(
+      new this.ucsdk.CitrixPeerConnection(configuration),
+      this
+    );
+    this.retireOnDisconnect.push(() => peer.retire());
+    return peer;
+  }
+
+  // `peer` is always the `CitrixRTCPeerConnection` this adapter's own `createPeerConnection`
+  // returned, so its `transceiversSynced` already has the promise to wait on.
+  getTransceiversAsync(peer: RTCPeerConnection): Promise<void> {
+    return (peer as CitrixRTCPeerConnection).transceiversSynced();
+  }
+
+  // Expected (WebRTC): stop() and close() on something already gone do nothing.
+  // Actual (UCSDK): an endpoint that connects again numbers its objects from the start, so a call
+  // on an object from before acts on the new one with the same number, such as stopping the new
+  // microphone.
+  // Patch: once the endpoint disconnects, keep calls on the objects from before away from it.
+  private retireEndpointObjects(): void {
+    this.retireOnDisconnect.splice(0).forEach(retire => retire());
+  }
+
+  private retireTracksOnDisconnect(stream: MediaStream): void {
+    for (const track of stream.getTracks()) {
+      this.retireOnDisconnect.push(() => {
+        track.stop = (): void => {};
+        // Expected (WebRTC): a track that stopped ignores a later mute.
+        // Actual (UCSDK): nothing stops it, so toggleLocalAudioInputStream's `enabled = ...`
+        // during the outage, or before the reopen replaces this selection, would otherwise write
+        // to a UCSDK object a later getUserMedia can reuse the number of.
+        const enabled = track.enabled;
+        Object.defineProperty(track, 'enabled', {
+          configurable: true,
+          get: () => enabled,
+          set: () => {},
+        });
+        retiredTracks.add(track);
+      });
+    }
   }
 
   // Expected (WebRTC): with no microphone, the SDK sends a silent track made with browser Web
@@ -68,6 +123,8 @@ export default class CitrixVDIAdapter implements VDIAdapter {
       );
       return null;
     }
+    let retired = false;
+    this.retireOnDisconnect.push(() => (retired = true));
     return {
       createMediaStreamDestination: (): MediaStreamAudioDestinationNode => {
         const destination = context.createMediaStreamDestination();
@@ -78,9 +135,15 @@ export default class CitrixVDIAdapter implements VDIAdapter {
           const getSettings = track.getSettings.bind(track);
           track.getSettings = (): MediaTrackSettings => getSettings() ?? {};
         });
+        this.retireTracksOnDisconnect(destination.stream);
         return destination;
       },
-      close: (): Promise<void> => context.close(),
+      close: (): Promise<void> => {
+        if (retired) {
+          return Promise.resolve();
+        }
+        return context.close();
+      },
     };
   }
 
@@ -90,11 +153,13 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   bindVideoElement(element: HTMLVideoElement): void {
     this.ucsdk.setClientAreaOffset(0, 0, this.windowHandle, true);
     this.ucsdk.mapVideoElement(element, this.windowHandle);
+    this.boundVideoElements.add(element);
     this.forwardScrolls(element);
   }
 
   unbindVideoElement(element: HTMLVideoElement): void {
     this.ucsdk.disposeVideoElement(element, this.windowHandle);
+    this.boundVideoElements.delete(element);
     this.stopForwardingScrolls(element);
   }
 
@@ -132,10 +197,51 @@ export default class CitrixVDIAdapter implements VDIAdapter {
 
   bindAudioElement(element: HTMLAudioElement): void {
     this.ucsdk.mapAudioElement(element);
+    this.boundAudioElements.add(element);
   }
 
   unbindAudioElement(element: HTMLAudioElement): void {
     this.ucsdk.disposeAudioElement(element);
+    this.boundAudioElements.delete(element);
+  }
+
+  // Expected: the elements and the effect the application set stay in use.
+  // Actual (UCSDK): a reconnected endpoint draws nothing for elements mapped before, and its
+  // camera has no background effect.
+  // Patch: map the bound elements again and set the last effect again. Binding a tile to another
+  // element does not unbind the previous one (see VDIAdapter), so an element no longer in the
+  // page is unbound here instead of mapped again, or every reconnect would redo more work.
+  private restoreEndpointState(): void {
+    for (const element of [...this.boundVideoElements]) {
+      if (!element.isConnected) {
+        // Unbound, not just forgotten: unbindVideoElement disposes its old, dead mapping too and
+        // stops forwarding its scrolls, so a later unbindVideoElement call from the application
+        // on this same, stale element does not reach whatever the new engine has since given the
+        // same number.
+        this.unbindVideoElement(element);
+        continue;
+      }
+      this.ucsdk.disposeVideoElement(element, this.windowHandle);
+      this.bindVideoElement(element);
+    }
+    for (const element of [...this.boundAudioElements]) {
+      if (!element.isConnected) {
+        this.unbindAudioElement(element);
+        continue;
+      }
+      // The UCSDK gives the re-mapped element a new remote object with autoplay off, and only
+      // then reads the element's own autoplay (by then already proxied to that new object) to
+      // seed it, so the application's own setting must be read and restored around the re-map.
+      const { autoplay } = element;
+      this.ucsdk.disposeAudioElement(element);
+      this.bindAudioElement(element);
+      element.autoplay = autoplay;
+    }
+    if (this.backgroundEffect !== undefined && this.supportsBackgroundEffects) {
+      this.setBackgroundEffect(this.backgroundEffect).catch(error =>
+        this.logger?.error(`CitrixVDIAdapter: could not set the background effect again: ${error}`)
+      );
+    }
   }
 
   // The UCSDK rejects the empty sink ID.
@@ -145,6 +251,91 @@ export default class CitrixVDIAdapter implements VDIAdapter {
 
   getVideoSendCodecPreferences(): VideoCodecCapability[] {
     return [VideoCodecCapability.h264ConstrainedBaselineProfile()];
+  }
+
+  /**
+   * Add observers as soon as the connect call resolves: an observer added later is not told
+   * about a disconnect that came before it. The endpoint redirects media while it has WebRTC
+   * redirection and Smart Sync.
+   */
+  addObserver(observer: VDIAdapterObserver): void {
+    this.observers.add(observer);
+  }
+
+  removeObserver(observer: VDIAdapterObserver): void {
+    this.observers.delete(observer);
+  }
+
+  private forEachObserver(observerFunc: (observer: VDIAdapterObserver) => void): void {
+    for (const observer of this.observers) {
+      AsyncScheduler.nextTick(() => {
+        if (this.observers.has(observer)) {
+          observerFunc(observer);
+        }
+      });
+    }
+  }
+
+  /**
+   * True when the UCSDK has the background effect calls of UCSDK 5.1 and the endpoint turns on
+   * its `backgroundeffects` feature.
+   */
+  get supportsBackgroundEffects(): boolean {
+    return this.backgroundEffectCalls() !== null;
+  }
+
+  /**
+   * Applies a background effect on the endpoint camera; null turns effects off. Rejects when
+   * `supportsBackgroundEffects` is false. The adapter sets it again when the endpoint reconnects.
+   */
+  async setBackgroundEffect(effect: CitrixBackgroundEffect | null): Promise<void> {
+    const backgroundEffectCalls = this.backgroundEffectCalls();
+    if (backgroundEffectCalls === null) {
+      throw new Error('CitrixVDIAdapter: the endpoint has no background effects');
+    }
+    this.backgroundEffect = effect;
+    if (effect === null) {
+      await backgroundEffectCalls.disableVideoBackgroundEffect();
+    } else if (effect.type === 'blur') {
+      await backgroundEffectCalls.blurVideoBackground();
+    } else if (effect.type === 'colorReplacement') {
+      await backgroundEffectCalls.replaceVideoBackgroundWithColor(effect.color);
+    } else {
+      await backgroundEffectCalls.replaceVideoBackgroundWithImage(effect.url);
+    }
+  }
+
+  private backgroundEffectCalls(): Required<
+    Pick<
+      CitrixUCSDK,
+      | 'blurVideoBackground'
+      | 'replaceVideoBackgroundWithColor'
+      | 'replaceVideoBackgroundWithImage'
+      | 'disableVideoBackgroundEffect'
+    >
+  > | null {
+    const ucsdk = this.ucsdk;
+    const blurVideoBackground = ucsdk.blurVideoBackground;
+    const replaceVideoBackgroundWithColor = ucsdk.replaceVideoBackgroundWithColor;
+    const replaceVideoBackgroundWithImage = ucsdk.replaceVideoBackgroundWithImage;
+    const disableVideoBackgroundEffect = ucsdk.disableVideoBackgroundEffect;
+    if (
+      blurVideoBackground === undefined ||
+      replaceVideoBackgroundWithColor === undefined ||
+      replaceVideoBackgroundWithImage === undefined ||
+      disableVideoBackgroundEffect === undefined ||
+      !ucsdk.isFeatureOn('backgroundeffects')
+    ) {
+      return null;
+    }
+    return {
+      blurVideoBackground: () => blurVideoBackground.call(ucsdk),
+      replaceVideoBackgroundWithColor: (color: string) =>
+        replaceVideoBackgroundWithColor.call(ucsdk, color),
+      replaceVideoBackgroundWithImage: (url: string) =>
+        replaceVideoBackgroundWithImage.call(ucsdk, url),
+      disableVideoBackgroundEffect: () => disableVideoBackgroundEffect.call(ucsdk),
+    };
   }
 
   /**
@@ -168,10 +359,10 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     if (!windowHandle) {
       throw new Error('CitrixVDIAdapter: the Bootstrap returned no window handle');
     }
-    // TODO: handle VDI disconnection and reconnection in a follow-up PR.
     const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle, logger });
     // Assigned in the Promise executor below, which runs before the UCSDK can send an event.
     let onEndpointConnected: () => void;
+    let endpointDisconnected = false;
     const onVMEvent = (event: CitrixVMEvent): void => {
       if (event.event === 'vdiStreamConstraintsChanged') {
         adapter.setStreamConstraints(event as CitrixStreamConstraints);
@@ -181,6 +372,9 @@ export default class CitrixVDIAdapter implements VDIAdapter {
         logger?.warn(
           `CitrixVDIAdapter: endpoint disconnected, reason ${event.reason}, ${event.msg}`
         );
+        endpointDisconnected = true;
+        adapter.retireEndpointObjects();
+        adapter.forEachObserver(observer => observer.endpointDidDisconnect?.());
         return;
       }
       if (event.event !== 'vdiClientConnected') {
@@ -213,6 +407,30 @@ export default class CitrixVDIAdapter implements VDIAdapter {
       ucsdk.removeVMEventCallback(onVMEvent);
       throw error;
     }
+    onEndpointConnected = () => {
+      if (!endpointDisconnected) {
+        return;
+      }
+      endpointDisconnected = false;
+      // Also what was made while the endpoint was away.
+      adapter.retireEndpointObjects();
+      if (!ucsdk.isFeatureOn('webrtc1.0') || !ucsdk.isFeatureOn('smart_sync')) {
+        logger?.warn(
+          'CitrixVDIAdapter: the endpoint reconnected without WebRTC redirection or Smart Sync'
+        );
+        adapter.forEachObserver(observer => observer.endpointDidConnectWithoutRedirection?.());
+        return;
+      }
+      // A failure remapping one element must not stop observers from hearing that the endpoint
+      // reconnected: they reopen the microphone and camera and resume the meeting, independent
+      // of whether this adapter's own bound tile elements could be restored.
+      try {
+        adapter.restoreEndpointState();
+      } catch (error) {
+        logger?.error(`CitrixVDIAdapter: could not restore the endpoint state: ${error}`);
+      }
+      adapter.forEachObserver(observer => observer.endpointDidConnect?.());
+    };
     // Expected (WebRTC): leaving the page releases its media.
     // Actual (UCSDK): the endpoint keeps drawing the page's video over the next page.
     // Patch: remove the window's overlays and deinitialize the UCSDK when the page is hidden.

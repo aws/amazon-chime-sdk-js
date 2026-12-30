@@ -7,6 +7,7 @@ import {
   AudioProfile,
   AudioVideoFacade,
   AudioVideoObserver,
+  CitrixVDIAdapter,
   ClientMetricReport,
   ConsoleLogger,
   ContentShareObserver,
@@ -36,6 +37,7 @@ import {
 
 import { MeetingConfig } from '../config/MeetingConfig';
 import { type ConfigValues } from '../config/schema';
+import { connectCitrixVideo } from '../devices/CitrixVideo';
 import ApiClient, { JoinInfo, JoinRequest } from './ApiClient';
 import AudioDiagnostics from './AudioDiagnostics';
 import { videoCodecSupport } from './codecSupport';
@@ -110,6 +112,8 @@ export default class MeetingSessionController
   meetingSession: MeetingSession | undefined;
   audioVideo: AudioVideoFacade | undefined;
   deviceController: DefaultDeviceController | undefined;
+  /** Kept across rejoins: the UCSDK holds one connection to the endpoint per page. */
+  vdiAdapter: CitrixVDIAdapter | undefined;
   webAudioEnabled = false;
   joinInfo: JoinInfo;
   primaryExternalMeetingId: string | undefined;
@@ -302,8 +306,19 @@ export default class MeetingSessionController
     this.webAudioEnabled =
       this.config.get('webAudio') ||
       (this.config.get('noiseSuppression') && this.voiceFocus.supported);
+    const citrixUCSDK = this.config.get('citrixUCSDK');
+    if (citrixUCSDK !== '' && this.vdiAdapter === undefined) {
+      this.vdiAdapter = await connectCitrixVideo(citrixUCSDK, this.logger);
+    }
+    configuration.vdiAdapter = this.vdiAdapter;
+    if (this.vdiAdapter !== undefined && this.webAudioEnabled) {
+      // The endpoint captures the microphone, so there is no audio in the browser to process.
+      this.logger.info('[DEMO] Browser audio processing is off under Citrix video redirection');
+      this.webAudioEnabled = false;
+    }
     this.deviceController = new DefaultDeviceController(this.logger, {
       enableWebAudio: this.webAudioEnabled,
+      vdiAdapter: this.vdiAdapter,
     });
 
     const presenceTimeout = this.config.get('attendeePresenceTimeoutMs');

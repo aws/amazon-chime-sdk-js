@@ -23,6 +23,9 @@ for (const stage of ['a', 'b', 'g', '']) {
 // Segmentation filter models.
 cspDirectives['connect-src'] += ' https://storage.googleapis.com';
 
+// The Citrix Bootstrap talks to the VDA on this local socket.
+cspDirectives['connect-src'] += ' wss://127.0.0.1:9002';
+
 // TensorFlow for background blur.
 cspDirectives['connect-src'] += ' https://cdn.jsdelivr.net';
 cspDirectives['script-src'] += ' https://cdn.jsdelivr.net';

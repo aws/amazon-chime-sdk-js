@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as chai from 'chai';
+import chaiAsPromised from 'chai-as-promised';
 import * as sinon from 'sinon';
 
 import NoOpLogger from '../../../src/logger/NoOpLogger';
@@ -12,6 +13,7 @@ import { makeUcsdk } from './FakeCitrixUCSDK';
 
 describe('CitrixMediaDevices', () => {
   const expect: Chai.ExpectStatic = chai.expect;
+  chai.use(chaiAsPromised);
   let ucsdk: CitrixUCSDK;
 
   beforeEach(() => {
@@ -27,10 +29,53 @@ describe('CitrixMediaDevices', () => {
     expect((ucsdk.enumerateDevices as sinon.SinonStub).calledOnce).to.be.true;
   });
 
+  it('reports the streams it opens', async () => {
+    const onStream = sinon.stub();
+    const adapter = new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' });
+    const stream = await new CitrixMediaDevices(adapter, onStream).getUserMedia({ audio: true });
+    expect(onStream.calledOnceWithExactly(stream)).to.be.true;
+  });
+
   it('works without a logger', async () => {
     const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
     await devices.getUserMedia({ audio: true });
     expect((ucsdk.getUserMedia as sinon.SinonStub).calledOnceWith({ audio: true })).to.be.true;
+  });
+
+  it('gives up on a getUserMedia call the UCSDK never answers', async () => {
+    const clock = sinon.useFakeTimers();
+    try {
+      (ucsdk.getUserMedia as sinon.SinonStub).returns(new Promise(() => {})); // never settles
+      const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
+      const result = devices.getUserMedia({ audio: true });
+      const settled = sinon.stub();
+      result.catch(settled);
+      await clock.tickAsync(14999);
+      expect(settled.called).to.be.false;
+      await clock.tickAsync(1);
+      expect(settled.calledOnce).to.be.true;
+      await expect(result).to.be.rejectedWith('CitrixVDIAdapter: getUserMedia timed out');
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it('gives up on an enumerateDevices call the UCSDK never answers', async () => {
+    const clock = sinon.useFakeTimers();
+    try {
+      (ucsdk.enumerateDevices as sinon.SinonStub).returns(new Promise(() => {})); // never settles
+      const devices = new CitrixMediaDevices(new CitrixVDIAdapter({ ucsdk, windowHandle: '0x1f' }));
+      const result = devices.enumerateDevices();
+      const settled = sinon.stub();
+      result.catch(settled);
+      await clock.tickAsync(14999);
+      expect(settled.called).to.be.false;
+      await clock.tickAsync(1);
+      expect(settled.calledOnce).to.be.true;
+      await expect(result).to.be.rejectedWith('CitrixVDIAdapter: enumerateDevices timed out');
+    } finally {
+      clock.restore();
+    }
   });
 
   describe('before the endpoint reports stream constraints', () => {
