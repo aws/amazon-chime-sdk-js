@@ -4602,6 +4602,26 @@ describe('DefaultAudioVideoController', () => {
         await stop();
       });
 
+      it('renews the reconnect budget when the endpoint connects back while already reconnecting', async () => {
+        await start();
+        const reset = sinon.spy(reconnectController, 'reset');
+        reset.resetHistory();
+        const state = sinon
+          // @ts-ignore
+          .stub(audioVideoController.sessionStateController, 'state')
+          .returns(SessionStateControllerState.Connecting);
+        endpointConnects();
+        await tick(defaultDelay);
+        state.restore();
+        // The outage is over, so a later failure of the attempt running now should not pay for
+        // time that passed before the endpoint came back.
+        expect(reset.called).to.be.true;
+        // Still must not start a second, redundant reconnect on top of the one already running.
+        expect(endpointReconnects).to.deep.equal([]);
+        reset.restore();
+        await stop();
+      });
+
       // A stop can wait for a connection attempt to finish, so it cannot wait for the cleanup.
       it('stops observing the endpoint as soon as stop is called', async () => {
         await start();

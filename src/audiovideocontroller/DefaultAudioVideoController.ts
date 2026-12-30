@@ -1836,20 +1836,27 @@ export default class DefaultAudioVideoController
     // The connection ran on the endpoint's previous media engine.
     endpointDidConnect: () => {
       const state = this.sessionStateController.state();
-      // Connecting covers an already-running reconnect or the first connect, where starting
-      // another would be redundant or premature; stopReturningPromise() can also leave a
-      // Disconnect deferred there, which resetting the controller should not undo. So Connecting
-      // is excluded, along with NotConnected and Disconnecting, where no reconnect should start
-      // either.
+      // NotConnected and Disconnecting mean there is no session to resume, so there is nothing
+      // to reset the budget for either.
       if (
         state === SessionStateControllerState.NotConnected ||
-        state === SessionStateControllerState.Connecting ||
         state === SessionStateControllerState.Disconnecting
       ) {
         return;
       }
-      // A long outage spends the reconnect budget, so this reconnect starts a new one.
+      // A long outage spends the reconnect budget. The endpoint coming back means the outage is
+      // over, so this must reset it even while Connecting (an already-running reconnect, or the
+      // first connect): otherwise a reconnect attempt that was merely unlucky enough to still be
+      // running when the endpoint happened to come back keeps paying for an outage that has
+      // already ended, and can run out of budget sooner than one that failed a moment later.
+      // stopReturningPromise() removes this observer before it can leave a Disconnect deferred
+      // here, so this never races one.
       this._reconnectController.reset();
+      if (state === SessionStateControllerState.Connecting) {
+        // Starting another reconnect now would be redundant; the one already running retries on
+        // its own, with the budget just renewed, if it fails.
+        return;
+      }
       this.reconnect(
         new MeetingSessionStatus(MeetingSessionStatusCode.VDIEndpointReconnected),
         null

@@ -3231,6 +3231,32 @@ describe('DefaultDeviceController', () => {
         expect(gum.called).to.be.false;
       });
 
+      it('keeps the silent audio context open after reopening it, closing only the retired one', async () => {
+        // The shared `adapterWith` stub returns the SAME mock object from every
+        // `createAudioContext()` call, so it cannot tell "closed the old one" apart from
+        // "closed the one we just made" -- give each call its own object.
+        const contextA = {
+          createMediaStreamDestination: () => ({ stream: newStream() }),
+          close: sinon.stub().resolves(),
+        };
+        const contextB = {
+          createMediaStreamDestination: () => ({ stream: newStream() }),
+          close: sinon.stub().resolves(),
+        };
+        const createAudioContext = ucsdk.createAudioContext as sinon.SinonStub;
+        createAudioContext.onCall(0).returns(contextA);
+        createAudioContext.onCall(1).returns(contextB);
+        await deviceController.startAudioInput(null);
+        expect(contextA.close.called).to.be.false;
+        await endpointConnects();
+        expect(createAudioContext.calledTwice).to.be.true;
+        // The retired (first) context must be closed...
+        expect(contextA.close.calledOnce).to.be.true;
+        // ...but the replacement just created for the reopened silent input must stay open: it
+        // is the stream now installed as the active device, not something being torn down.
+        expect(contextB.close.called).to.be.false;
+      });
+
       it('switches to silence when the microphone cannot be opened again', async () => {
         await deviceController.startAudioInput(stringDeviceId);
         const changes = { audioInputStreamEnded: sinon.stub() };
@@ -3239,6 +3265,28 @@ describe('DefaultDeviceController', () => {
         await endpointConnects();
         expect((ucsdk.createAudioContext as sinon.SinonStub).calledOnce).to.be.true;
         expect(changes.audioInputStreamEnded.calledOnce).to.be.true;
+      });
+
+      it('still reopens the camera when something unexpected fails reopening the microphone', async () => {
+        await deviceController.startVideoInput(stringDeviceId);
+        await deviceController.startAudioInput(stringDeviceId);
+        const video = newStream();
+        gum.onCall(2).resolves(newStream()); // the audio reopen's own getUserMedia succeeds
+        gum.onCall(3).resolves(video); // the video reopen
+        // Something downstream of a successful getUserMedia throws for audio only -- this is not
+        // the getUserMedia failure path above, which is already caught and handled per kind.
+        // @ts-ignore
+        const original = deviceController.handleNewInputDevice.bind(deviceController);
+        // @ts-ignore
+        const stub: sinon.SinonStub = sinon.stub(deviceController, 'handleNewInputDevice');
+        stub.callsFake((kind: 'audio' | 'video', newDevice: unknown) => {
+          if (kind === 'audio') {
+            return Promise.reject(new Error('boom'));
+          }
+          return original(kind, newDevice);
+        });
+        await endpointConnects();
+        expect(await deviceController.acquireVideoInputStream()).to.equal(video);
       });
 
       it('reports no device id when the old stream had no track to read one from', async () => {
@@ -3350,12 +3398,27 @@ describe('DefaultDeviceController', () => {
         expect(changes.audioInputsChanged.calledOnce).to.be.true;
       });
 
-      it('logs when the inputs cannot be opened again', async () => {
+      it('logs when the microphone cannot be opened again for something other than getUserMedia', async () => {
         const error = sinon.spy(logger, 'error');
         await deviceController.startAudioInput(stringDeviceId);
         // @ts-ignore
         sinon.stub(deviceController, 'handleNewInputDevice').rejects(new Error('broken'));
         await endpointConnects();
+        expect(
+          error.calledWith(
+            'could not open the audio input again on the VDI endpoint: Error: broken'
+          )
+        ).to.be.true;
+        error.restore();
+      });
+
+      it('logs when the camera cannot be opened again for something other than getUserMedia', async () => {
+        const error = sinon.spy(logger, 'error');
+        await deviceController.startVideoInput(stringDeviceId);
+        // @ts-ignore
+        sinon.stub(deviceController, 'handleNewInputDevice').rejects(new Error('broken'));
+        await endpointConnects();
+        // Nothing runs after the camera, so this still goes through the generic handler.
         expect(
           error.calledWith('could not open the devices again on the VDI endpoint: Error: broken')
         ).to.be.true;

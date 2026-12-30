@@ -928,9 +928,16 @@ describe('CitrixVDIAdapter', () => {
         const map = ucsdk.mapVideoElement as sinon.SinonSpy;
         const disposeAudio = ucsdk.disposeAudioElement as sinon.SinonSpy;
         const mapAudio = ucsdk.mapAudioElement as sinon.SinonSpy;
-        expect(dispose.args).to.deep.equal([[video, '0x2a']]);
+        // The removed elements are unbound (their old, dead mapping disposed too), not just
+        // forgotten: a later unbindVideoElement/unbindAudioElement call from the application,
+        // acting on the stale element, must not reach whatever the new engine has since given
+        // the same number.
+        expect(dispose.args).to.deep.equal([
+          [video, '0x2a'],
+          [removed, '0x2a'],
+        ]);
         expect(map.args).to.deep.equal([[video, '0x2a']]);
-        expect(disposeAudio.args).to.deep.equal([[audio]]);
+        expect(disposeAudio.args).to.deep.equal([[audio], [removedAudio]]);
         expect(mapAudio.args).to.deep.equal([[audio]]);
         // Dropped for good: a later reconnect does not see it either.
         dispose.resetHistory();
@@ -942,6 +949,20 @@ describe('CitrixVDIAdapter', () => {
         expect(map.args).to.deep.equal([[video, '0x2a']]);
         expect(disposeAudio.args).to.deep.equal([[audio]]);
         expect(mapAudio.args).to.deep.equal([[audio]]);
+      });
+
+      it('keeps the meeting audio element autoplay through a reconnect', async () => {
+        // The real UCSDK gives a re-mapped element a brand new remote object with autoplay off,
+        // and reads the element's own autoplay (by then already proxied to that new object)
+        // to seed it -- so a plain dispose-then-map-again only ever copies the new object's own
+        // default back onto itself, losing whatever the application had set.
+        const adapter = await connect();
+        const audio = pageElement('audio');
+        audio.autoplay = true;
+        adapter.bindAudioElement(audio);
+        expect(audio.autoplay).to.be.true;
+        reconnect();
+        expect(audio.autoplay).to.be.true;
       });
 
       it('sets the last background effect again', async () => {
@@ -1023,6 +1044,33 @@ describe('CitrixVDIAdapter', () => {
         adapter.removeObserver(observer);
         await tick();
         expect(observer.endpointDidDisconnect.called).to.be.false;
+      });
+
+      it('tells observers the endpoint connected even when restoring an element for it fails', async () => {
+        const logger = new NoOpLogger();
+        const error = sinon.spy(logger, 'error');
+        const adapter = await connect(logger);
+        adapter.bindVideoElement(pageElement('video'));
+        const observer = { endpointDidConnect: sinon.stub() };
+        adapter.addObserver(observer);
+        ucsdk.disposeVideoElement = sinon.stub().throws(new Error('boom'));
+        reconnect();
+        await tick();
+        expect(observer.endpointDidConnect.calledOnce).to.be.true;
+        expect(
+          error.calledWith('CitrixVDIAdapter: could not restore the endpoint state: Error: boom')
+        ).to.be.true;
+      });
+
+      it('tells observers the endpoint connected even when restoring an element for it fails without a logger', async () => {
+        const adapter = await connect();
+        adapter.bindVideoElement(pageElement('video'));
+        const observer = { endpointDidConnect: sinon.stub() };
+        adapter.addObserver(observer);
+        ucsdk.disposeVideoElement = sinon.stub().throws(new Error('boom'));
+        reconnect();
+        await tick();
+        expect(observer.endpointDidConnect.calledOnce).to.be.true;
       });
     });
   });

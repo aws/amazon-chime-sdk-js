@@ -738,13 +738,22 @@ export default class DefaultDeviceController
     this.chosenVideoTransformDevice = null;
   }
 
-  private stopTracksAndRemoveCallbacks(kind: 'video' | 'audio'): void {
+  // `closeSilentAudioContext` defaults to true for every ordinary stop. The VDI endpoint reopen
+  // path passes false when the kind being stopped is audio and the replacement it already has in
+  // hand came from `createEmptyAudioStream()`: that call already retired the old context (its own
+  // entry closes whatever was there before creating the new one), so `vdiSilentAudioContext` at
+  // this point holds the NEW context, not the one being torn down -- closing it here would close
+  // the replacement instead of doing nothing.
+  private stopTracksAndRemoveCallbacks(
+    kind: 'video' | 'audio',
+    closeSilentAudioContext: boolean = true
+  ): void {
     const activeDevice = this.activeDevices[kind];
 
     // Just-in-case error handling.
     /* istanbul ignore if */
     if (!activeDevice) {
-      if (kind === 'audio') {
+      if (kind === 'audio' && closeSilentAudioContext) {
         this.closeVDISilentAudioContext();
       }
       return;
@@ -776,7 +785,7 @@ export default class DefaultDeviceController
       delete activeDevice.trackUnmuteCallback;
       delete this.activeDevices[kind];
     }
-    if (kind === 'audio') {
+    if (kind === 'audio' && closeSilentAudioContext) {
       this.closeVDISilentAudioContext();
     }
   }
@@ -1332,7 +1341,12 @@ export default class DefaultDeviceController
   // carry nothing. Open the same devices again and publish them.
   private async reopenInputsOnVDIEndpoint(generation: number): Promise<void> {
     try {
-      await this.reopenInputOnVDIEndpoint('audio');
+      // The microphone and camera are independent devices: something failing past the
+      // getUserMedia step for one (that step's own failure is already handled inside
+      // reopenInputOnVDIEndpoint) must not leave the other on its old, dead engine.
+      await this.reopenInputOnVDIEndpoint('audio').catch(error =>
+        this.logger.error(`could not open the audio input again on the VDI endpoint: ${error}`)
+      );
       await this.reopenInputOnVDIEndpoint('video');
     } finally {
       // A later disconnect that arrived while this was running gets its own reopen; let that
@@ -1384,8 +1398,11 @@ export default class DefaultDeviceController
       // Only now, with the replacement in hand: the meeting's own reconnect also runs while this
       // is away, and it reads activeDevices directly, not through this queue; clearing it before
       // the round trip above left it finding no device and stopping the local tile for good. The
-      // old tracks are already retired, so stopping them late reaches nothing.
-      this.stopTracksAndRemoveCallbacks(kind);
+      // old tracks are already retired, so stopping them late reaches nothing. When the
+      // replacement is the VDI silent stream, createEmptyAudioStream() above already closed the
+      // old context as part of making the new one, so this must not also close the context the
+      // new stream now depends on.
+      this.stopTracksAndRemoveCallbacks(kind, activeDevice.constraints !== null);
       await this.handleNewInputDevice(kind, newDevice);
       // The new track starts enabled.
       if (kind === 'audio' && this.muted) {

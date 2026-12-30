@@ -204,11 +204,15 @@ export default class CitrixVDIAdapter implements VDIAdapter {
   // camera has no background effect.
   // Patch: map the bound elements again and set the last effect again. Binding a tile to another
   // element does not unbind the previous one (see VDIAdapter), so an element no longer in the
-  // page is dropped here instead of mapped again, or every reconnect would redo more work.
+  // page is unbound here instead of mapped again, or every reconnect would redo more work.
   private restoreEndpointState(): void {
     for (const element of [...this.boundVideoElements]) {
       if (!element.isConnected) {
-        this.boundVideoElements.delete(element);
+        // Unbound, not just forgotten: unbindVideoElement disposes its old, dead mapping too and
+        // stops forwarding its scrolls, so a later unbindVideoElement call from the application
+        // on this same, stale element does not reach whatever the new engine has since given the
+        // same number.
+        this.unbindVideoElement(element);
         continue;
       }
       this.ucsdk.disposeVideoElement(element, this.windowHandle);
@@ -216,11 +220,16 @@ export default class CitrixVDIAdapter implements VDIAdapter {
     }
     for (const element of [...this.boundAudioElements]) {
       if (!element.isConnected) {
-        this.boundAudioElements.delete(element);
+        this.unbindAudioElement(element);
         continue;
       }
+      // The UCSDK gives the re-mapped element a new remote object with autoplay off, and only
+      // then reads the element's own autoplay (by then already proxied to that new object) to
+      // seed it, so the application's own setting must be read and restored around the re-map.
+      const { autoplay } = element;
       this.ucsdk.disposeAudioElement(element);
       this.bindAudioElement(element);
+      element.autoplay = autoplay;
     }
     if (this.backgroundEffect !== undefined && this.supportsBackgroundEffects) {
       this.setBackgroundEffect(this.backgroundEffect).catch(error =>
@@ -406,7 +415,14 @@ export default class CitrixVDIAdapter implements VDIAdapter {
         adapter.forEachObserver(observer => observer.endpointDidConnectWithoutRedirection?.());
         return;
       }
-      adapter.restoreEndpointState();
+      // A failure remapping one element must not stop observers from hearing that the endpoint
+      // reconnected: they reopen the microphone and camera and resume the meeting, independent
+      // of whether this adapter's own bound tile elements could be restored.
+      try {
+        adapter.restoreEndpointState();
+      } catch (error) {
+        logger?.error(`CitrixVDIAdapter: could not restore the endpoint state: ${error}`);
+      }
       adapter.forEachObserver(observer => observer.endpointDidConnect?.());
     };
     // Expected (WebRTC): leaving the page releases its media.

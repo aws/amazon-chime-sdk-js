@@ -39,6 +39,21 @@ function mapElement(element: any, property: string): void {
     },
   };
   element[property] = remote;
+  if (property === 'remoteAudioElement') {
+    // Like the UCSDK: a new remote audio element has autoplay off by default, and the element's
+    // current value is copied onto it through whatever getter is installed at that moment -- on
+    // a re-map, that getter already points at this same new object, so it only ever copies the
+    // new object's own default back onto itself, not whatever was set before the re-map.
+    Object.assign(remote, { autoplay: false });
+    Object.assign(remote, { autoplay: element.autoplay === true });
+    Object.defineProperty(element, 'autoplay', {
+      configurable: true,
+      get: () => element[property]?.autoplay,
+      set: (autoplay: boolean) => {
+        element[property].autoplay = autoplay;
+      },
+    });
+  }
   Object.defineProperty(element, 'srcObject', {
     configurable: true,
     get: () => element[property]?.srcObject,
