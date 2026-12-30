@@ -165,6 +165,7 @@ export default class DefaultAudioVideoController
   // We otherwise intentionally do not use this for any other behavior to avoid the complexity
   // of the added state.
   private promotedToPrimaryMeeting: boolean = false;
+  private replaceLocalVideoCallCount: number = 0;
   private hasGetRTCPeerConnectionStatsDeprecationMessageBeenSent: boolean = false;
 
   // `connectWithPromises`, and `actionUpdateWithRenegotiation` all
@@ -1374,6 +1375,8 @@ export default class DefaultAudioVideoController
     if (!this.meetingSessionContext || !this.meetingSessionContext.peer) {
       throw new Error('no active meeting and peer connection');
     }
+    const callNumber = ++this.replaceLocalVideoCallCount;
+    const localTileStarted = this._videoTileController.hasStartedLocalVideoTile();
 
     // if there is a local tile, a video tile update event should be fired.
     const localTile = this.meetingSessionContext.videoTileController.getLocalVideoTile();
@@ -1397,6 +1400,15 @@ export default class DefaultAudioVideoController
       this.meetingSessionContext.meetingSessionConfiguration,
       this.meetingSessionContext.logger
     );
+    if (
+      callNumber !== this.replaceLocalVideoCallCount ||
+      (localTileStarted && !this._videoTileController.hasStartedLocalVideoTile())
+    ) {
+      this.logger.info(
+        'Skip updating local video input because the local video changed while it was being constrained'
+      );
+      return;
+    }
     await this.meetingSessionContext.transceiverController.setVideoInput(
       videoStream.getVideoTracks()[0]
     );
